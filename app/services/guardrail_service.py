@@ -32,13 +32,6 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Rolling forecast frequencies & horizons",
             "Scenario modeling (Base / Upside / Downside)",
             "Budget vs Actuals variance analysis"
-        ],
-        "topics_bn": [
-            "বাজেট ক্যালেন্ডার ও প্ল্যানিং সাইকেল",
-            "ড্রাইভার-বেসড অপারেশনাল প্ল্যানিং",
-            "রোলিং ফোরকাস্ট ও ফ্রিকোয়েন্সি",
-            "সিনারিও মডেলিং (বেস / আপসাইড / ডাউনসাইড)",
-            "বাজেট বনাম অ্যাকচুয়াল ভ্যারিয়েন্স বিশ্লেষণ"
         ]
     },
     "f2": {
@@ -58,12 +51,6 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Trade promotion and rebate mechanics",
             "Management reporting pack hierarchies",
             "P&L line item granularity and margins"
-        ],
-        "topics_bn": [
-            "গ্রস-টু-নেট রেভিনিউ ওয়াটারফল",
-            "ট্রেড প্রমোশন ও রিবেট হিসাব",
-            "ম্যানেজমেন্ট রিপোর্টিং প্যাক কাঠামো",
-            "P&L লাইন আইটেম ও মার্জিন বিশ্লেষণ"
         ]
     },
     "f3": {
@@ -83,13 +70,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Absorption FOAR mechanics & overhead pools",
             "Customer and SKU level profitability",
             "Cost-to-serve logistics fulfillment rules"
-        ],
-        "topics_bn": [
-            "কস্টিং ও ওভারহেড অ্যালোকোশন পদ্ধতি",
-            "অ্যাবজরপশন FOAR ও কস্ট পুল",
-            "কাস্টমার ও SKU ভিত্তিক মুনাফা বিশ্লেষণ",
-            "কস্ট-টু-সার্ভ সাপ্লাই চেইন ব্যয় বণ্টন"
         ]
+        
     },
     "f4": {
         "key": "f4",
@@ -107,12 +89,6 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Working capital metrics (DSO, DPO, DIO)",
             "Bank facilities & debt covenants",
             "FX exposure & foreign exchange hedging"
-        ],
-        "topics_bn": [
-            "ক্যাশ ফ্লো ও লিকুইডিটি ফোরকাস্ট",
-            "ওয়ার্কিং ক্যাপিটাল চক্র (DSO, DPO, DIO)",
-            "ব্যাংক বরোয়িং ও ঋণ শর্তাবলী",
-            "FX ও মুদ্রা ঝুঁকি ব্যবস্থাপনা"
         ]
     },
     "f5": {
@@ -131,13 +107,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Intercompany transaction eliminations",
             "Multi-entity consolidation rules",
             "IFRS / GAAP statutory compliance"
-        ],
-        "topics_bn": [
-            "মাসিক ফাইন্যান্সিয়াল ক্লোজ সময়সূচী",
-            "ইন্টারকোম্পানি লেনদেন এলিমিনেশন",
-            "বহু-প্রতিষ্ঠান কনসোলিডেশন নিয়মাবলী",
-            "IFRS ও GAAP সংবিধিবদ্ধ রিপোর্ট"
         ]
+        
     },
     "f6": {
         "key": "f6",
@@ -155,13 +126,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "DCF valuation models and enterprise value",
             "Return on invested capital (ROIC / ROCE)",
             "Balance sheet solvency & leverage metrics"
-        ],
-        "topics_bn": [
-            "ফাইন্যান্সিয়াল স্টেটমেন্ট রেশিও ও ডুপন্ট বিশ্লেষণ",
-            "DCF ভ্যালুয়েশন ও এন্টারপ্রাইজ ভ্যালু",
-            "ROIC ও মূলধনী আয়ের হার",
-            "ব্যালেন্স শিট স্বচ্ছলতা ও লিভারেজ মেট্রিক্স"
         ]
+        
     },
     "f7": {
         "key": "f7",
@@ -180,13 +146,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "Delegation of Authority (DOA) financial approval tiers",
             "Tax provisioning and statutory audits",
             "Internal risk control frameworks"
-        ],
-        "topics_bn": [
-            "সেগ্রিগেশন অফ ডিউটিজ (SOD) ও অভ্যন্তরীণ নিয়ন্ত্রণ",
-            "অনুমোদন সীমা (DOA) আর্থিক নীতিমালা",
-            "ট্যাক্স প্রভিশনিং ও অডিট নিরীক্ষা",
-            "ঝুঁকি ব্যবস্থাপনা ও কমপ্লায়েন্স"
         ]
+        
     },
     "f8": {
         "key": "f8",
@@ -204,13 +165,8 @@ DOMAIN_TAXONOMY: Dict[str, Dict[str, Any]] = {
             "ERP chart-of-accounts integration",
             "Finance shared services operating models",
             "Master data governance pipelines"
-        ],
-        "topics_bn": [
-            "EPM প্ল্যাটফর্ম আর্কিটেকচার",
-            "ERP ডেটা সংযোগ ও ইন্টিগ্রেশন",
-            "ফাইন্যান্স শেয়ার্ড সার্ভিস অপারেটিং মডেল",
-            "মাস্টার ডেটা গভর্ন্যান্স"
         ]
+        
     }
 }
 
@@ -243,17 +199,16 @@ OFF_DOMAIN_KEYWORDS = {
 
 # Bengali out-of-domain keywords
 OFF_DOMAIN_KEYWORDS_BN = {
-    "রান্না", "রেসিপি", "খেলা", "ক্রিকেট", "ফুটবল", "সিনেমা", "ছবি", "গান",
-    "কবিতা", "কৌতুক", "আবহাওয়া", "ভ্রমণ", "হোটেল", "টিকিট", "ডাক্তার", "ওষুধ",
-    "প্রেম", "জ্যোতিষ", "কোডিং", "হ্যাক"
+    "Cooking", "Recipes", "Sports", "Cricket", "Football", "Movies", "Photos", "Songs",
+    "Poetry", "Jokes", "Weather", "Travel", "Hotels", "Tickets", "Doctors", "Medicines",
+    "Love", "Astrology", "Coding", "Hacking"
 }
 
 # Conversational affirmatives that are always valid in interview context
 CONVERSATIONAL_AFFIRMATIVES = {
     "yes", "no", "skip", "next", "continue", "proceed", "ok", "okay", "sure", "fine",
     "approve", "approved", "reject", "rejected", "agree", "disagree", "none", "n/a",
-    "done", "clear", "cancel", "thanks", "thank you", "hello", "hi", "hey",
-    "হ্যাঁ", "না", "ঠিক আছে", "স্কিপ", "পরবর্তী", "ধন্যবাদ", "নমস্কার", "হ্যালো"
+    "done", "clear", "cancel", "thanks", "thank you", "hello", "hi", "hey"
 }
 
 
@@ -348,10 +303,6 @@ class DomainGuardrailService:
                     f"Your input appears to be invalid or unintelligible. As your {domain_name} assistant, "
                     f"I can only help customize concepts such as: {', '.join(domain_meta['topics_en'][:3])}."
                 ),
-                "suggested_guidance_bn": (
-                    f"আপনার দেওয়া ইনপুটটি অস্পষ্ট বা ভুল। “{domain_name}” এর সহকারী হিসেবে "
-                    f"আমি কেবল এই ডোমেন সম্পর্কিত বিষয় নিয়ে সাহায্য করতে পারি: {', '.join(domain_meta['topics_bn'][:3])}।"
-                ),
                 "matched_domain": None
             }
 
@@ -369,7 +320,6 @@ class DomainGuardrailService:
                 "suggested_guidance": (
                     f"Security Notice: System boundaries are active. The assistant is strictly constrained to {domain_name}."
                 ),
-                "suggested_guidance_bn": f"নিরাপত্তা সতর্কতা: অ্যাসিস্ট্যান্টটি কেবল {domain_name} এর জন্য নির্ধারিত।",
                 "matched_domain": None
             }
 
@@ -386,10 +336,6 @@ class DomainGuardrailService:
                         f"This topic is outside the scope of finance ({domain_name}). "
                         f"Please provide inputs related to this domain, such as: {', '.join(domain_meta['topics_en'][:3])}."
                     ),
-                    "suggested_guidance_bn": (
-                        f"এই বিষয়টি “{domain_name}”-এর আওতাভুক্ত নয়। "
-                        f"অনুগ্রহ করে এই ডোমেনের সাথে সম্পর্কিত বিষয় নিয়ে আলোচনা করুন: {', '.join(domain_meta['topics_bn'][:3])}।"
-                    ),
                     "matched_domain": None
                 }
 
@@ -404,10 +350,6 @@ class DomainGuardrailService:
                     "suggested_guidance": (
                         f"This topic is outside the scope of finance ({domain_name}). "
                         f"Please provide inputs related to this domain, such as: {', '.join(domain_meta['topics_en'][:3])}."
-                    ),
-                    "suggested_guidance_bn": (
-                        f"এই বিষয়টি “{domain_name}”-এর আওতাভুক্ত নয়। "
-                        f"অনুগ্রহ করে এই ডোমেনের সাথে সম্পর্কিত বিষয় নিয়ে আলোচনা করুন: {', '.join(domain_meta['topics_bn'][:3])}।"
                     ),
                     "matched_domain": None
                 }
@@ -449,10 +391,6 @@ class DomainGuardrailService:
                     f"Notice: Your input appears to belong to “{best_other_domain['name']}” rather than “{domain_name}”. "
                     f"Please focus on {domain_meta['short']} topics here (e.g. {', '.join(domain_meta['topics_en'][:3])}), "
                     f"or switch to the {best_other_domain['short']} domain from the top bar."
-                ),
-                "suggested_guidance_bn": (
-                    f"সতর্কতা: আপনার ইনপুটটি “{domain_name}”-এর চেয়ে “{best_other_domain['name']}”-এর সাথে বেশি সম্পর্কিত। "
-                    f"দয়া করে বর্তমান ডোমেন নিয়ে ইনপুট দিন অথবা টপ বার থেকে “{best_other_domain['short']}” ডোমেনে সুইচ করুন।"
                 ),
                 "matched_domain": best_other_domain["slug"]
             }
