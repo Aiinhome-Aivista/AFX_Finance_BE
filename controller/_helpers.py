@@ -26,6 +26,21 @@ def audit(action, entity_type=None, entity_id=None, detail=None):
     )
 
 
+def workflow_is_published(db, wf):
+    """A workflow is shared with every Data Architect once it is finalized OR its custom workspace is published.
+    Drafts (neither) stay private to the creator."""
+    if not wf:
+        return False
+    if wf.get("finalized_version_number"):
+        return True
+    try:
+        row = db.one("SELECT id FROM custom_finance_models WHERE workflow_id=%s "
+                     "AND (status='PUBLISHED' OR published_at IS NOT NULL) LIMIT 1", (wf["id"],))
+    except Exception:  # table absent in this deployment
+        return False
+    return bool(row)
+
+
 def resolve_workspace_wf(db, user_id, domain, create_if_missing=False):
     """Resolves the exact workspace workflow using X-Workflow-Id / ?wf= / X-Model-Name / ?model= to ensure 100% workspace isolation."""
     repo = WorkflowRepository(db)
@@ -69,6 +84,14 @@ def resolve_workspace_wf(db, user_id, domain, create_if_missing=False):
         )
         if row:
             return repo._hydrate(row)
+        if not create_if_missing:  # read/explore only: a PUBLISHED workspace is shared, whoever created it
+            pub = db.one(
+                f"SELECT workflow_id FROM custom_finance_models WHERE (status='PUBLISHED' OR published_at IS NOT NULL) "
+                f"AND name IN ({placeholders}) AND workflow_id IS NOT NULL LIMIT 1", tuple(variants))
+            if pub:
+                wf = repo.get_by_id(pub["workflow_id"])
+                if wf and int(wf["domain_id"]) == int(domain["id"]):
+                    return wf
         if create_if_missing:
             wid = repo.create(user_id, domain["id"], name=name_s)
             return repo.get_by_id(wid)
@@ -139,7 +162,7 @@ def read_domain_wf(slug, wf_id=None):
                 if not wf.get("finalized_version_number"):
                     raise ForbiddenError("Data Analysts can only access published models.")
                 return domain, wf
-            if int(wf["user_id"]) != int(g.user_id) and not wf.get("finalized_version_number"):
+            if int(wf["user_id"]) != int(g.user_id) and not workflow_is_published(db, wf):
                 raise ForbiddenError("You do not have access to another user's draft workflow.")
             return domain, wf
 

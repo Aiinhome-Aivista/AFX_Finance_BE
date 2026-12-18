@@ -135,6 +135,10 @@ def create_app() -> Flask:
     def api_workspace_models():
         return domain_controller.workspace_models()
 
+    @app.route("/api/workspace/access", methods=["GET"])
+    def api_workspace_access():
+        return domain_controller.workspace_access()
+
     @app.route("/api/workspace/custom-models", methods=["GET"])
     def api_list_custom_models():
         return domain_controller.list_custom_models()

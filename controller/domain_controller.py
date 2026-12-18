@@ -218,9 +218,11 @@ def list_custom_models():
     user_id = g.user_id
     repo = WorkflowRepository(db)
     pub_rows = db.query(
-        "SELECT id, user_id, workflow_id, name, slug, domain_name, status, nodes_json, edges_json, published_at, created_at, updated_at "
-        "FROM custom_finance_models WHERE status = 'PUBLISHED' OR published_at IS NOT NULL "
-        "ORDER BY COALESCE(published_at, updated_at) DESC"
+        "SELECT c.id, c.user_id, c.workflow_id, c.name, c.slug, c.domain_name, c.status, c.nodes_json, c.edges_json, "
+        "c.published_at, c.created_at, c.updated_at, u.display_name AS created_by_name "
+        "FROM custom_finance_models c LEFT JOIN users u ON u.id = c.user_id "
+        "WHERE c.status = 'PUBLISHED' OR c.published_at IS NOT NULL "
+        "ORDER BY COALESCE(c.published_at, c.updated_at) DESC"
     )
 
     published = []
@@ -260,6 +262,10 @@ def list_custom_models():
             "slug": r["slug"],
             "domainName": r["domain_name"],
             "governed": True,
+            # original author stays visible; every Data Architect may open a published workspace
+            "created_by": r["user_id"],
+            "created_by_name": r.get("created_by_name") or "Data Architect",
+            "is_mine": int(r["user_id"]) == int(user_id),
             "nodes": nodes,
             "edges": edges,
             "publishedAt": r["published_at"].isoformat() if r.get("published_at") else (r["updated_at"].isoformat() if r.get("updated_at") else None),
@@ -627,7 +633,9 @@ def delete_custom_model(name: str):
     db = get_db()
     user_id = g.user_id
     is_architect = getattr(g, "user_role", "") == "data_architect"
-    
+    from app.shared_workspace import guard_published_delete
+    guard_published_delete(db, user_id, name)  # published workspaces are read-only for everyone but their creator
+
     import urllib.parse
     raw_name = urllib.parse.unquote_plus(str(name)).strip()
     name_clean = raw_name
@@ -1013,6 +1021,20 @@ def workspace_review():
         tuple([user_id] + variants + [user_id] + variants)
     )
 
+    # A published workspace opened by another Data Architect: serve the persisted copy when nothing it was built from changed
+    shared = bool(getattr(g, "shared_workspace", False))
+    cfg = current_app.config["APP_CONFIG"]
+    cache_fp = None
+    if shared and rows:
+        from app.services import published_cache
+        ids = [r["id"] for r in rows]
+        vers = db.query(f"SELECT workflow_id, MAX(version_number) AS v FROM user_graph_versions WHERE workflow_id IN ({', '.join(['%s'] * len(ids))}) GROUP BY workflow_id", tuple(ids))
+        cache_fp = published_cache.fingerprint([(r["id"], str(r.get("updated_at")), r.get("finalized_version_number")) for r in rows],
+                                               sorted((v["workflow_id"], v["v"]) for v in vers))
+        hit = published_cache.load(cfg, "review", user_id, name_clean, cache_fp)
+        if hit is not None:
+            return jsonify(hit)
+
     from app.services.graph_service import GraphService
     from app.repositories.workflows import WorkflowRepository
     repo = WorkflowRepository(db)
@@ -1193,7 +1215,7 @@ def workspace_review():
         n_d = str(n.get("group_key") or n.get("d") or "").lower()
         n["is_worked"] = (n_d in worked_domain_keys) or (n.get("role") == "client") or (n.get("origin") == "user")
 
-    return jsonify({
+    payload = {
         "ok": True,
         "workspace_name": name_clean,
         "worked_domains": worked_domains,
@@ -1214,7 +1236,11 @@ def workspace_review():
             "per_domain": per_domain_diffs,
         },
         "history": all_history,
-    })
+    }
+    if cache_fp:
+        from app.services import published_cache
+        published_cache.store(cfg, "review", user_id, name_clean, cache_fp, payload)
+    return jsonify(payload)
 
 
 @auth_required
@@ -1335,3 +1361,19 @@ def workspace_finalize():
     })
 
 
+
+
+@auth_required
+def workspace_access():
+    """Is the workspace the caller has open a published one that belongs to someone else (explore-only)?"""
+    from app import shared_workspace as sw
+    db = get_db()
+    wf_raw, model = sw._ids()
+    owner = None
+    if getattr(g, "user_role", "data_architect") == "data_architect":
+        owner = sw.shared_owner(db, g.user_id, wf_raw, model)
+    name = None
+    if owner:
+        row = db.one("SELECT display_name FROM users WHERE id=%s", (owner,)) or {}
+        name = row.get("display_name")
+    return jsonify({"read_only": bool(owner), "published": bool(owner), "created_by": owner, "created_by_name": name})

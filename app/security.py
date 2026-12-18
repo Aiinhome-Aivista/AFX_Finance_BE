@@ -6,6 +6,7 @@ import jwt
 from flask import current_app, g, request
 from werkzeug.security import check_password_hash, generate_password_hash
 
+from . import shared_workspace
 from .db import get_db
 from .errors import AuthError, ForbiddenError
 
@@ -65,6 +66,7 @@ def auth_required(fn):
         g.user_id = uid
         g.user_role = u.get("role") or claims.get("role") or "data_architect"
         g.token_claims = claims
+        shared_workspace.apply(db)  # published workspaces of other users: read-only, served as their owner
         return fn(*a, **kw)
 
     return wrapper

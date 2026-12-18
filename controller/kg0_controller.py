@@ -115,6 +115,9 @@ def get_ontologies():
 
 
 def _states(ws):
+    if getattr(g, "shared_workspace", False) and ws.get("kg_temp_1") is not None:
+        # a published workspace opened by another Data Architect: serve what was persisted, never rebuild or call the LLM
+        return ws.get("kg_temp_1"), ws.get("kg_temp_2"), False
     service = ontology_state_service.OntologyStateService(get_db(), current_app.config["APP_CONFIG"])
     return service.current(g.user_id, ws, current_app.extensions.get("llm"))
 
