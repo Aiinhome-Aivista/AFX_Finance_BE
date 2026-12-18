@@ -137,6 +137,8 @@ class FileService:
             raise ConflictError("The file is being processed. Try again in a moment.")
         self.files.delete(user_id, file_id)
         (self._dir(user_id) / f["stored_name"]).unlink(missing_ok=True)
+        from .ontology_state_service import schedule_data_rebuild
+        schedule_data_rebuild(self.db, self.cfg, user_id, f["workflow_id"])
 
 
 # ---------------------------------------------------------------------- processing (runs in a worker or inline)
@@ -191,6 +193,9 @@ def process_file(db, cfg, file_id):
         mapping = map_terms(state, parsed["terms"], parsed["text"], {r["node_key"]: r["canon_attributes"] for r in refs})
         files.set_status(file_id, "processed", None, parsed["metadata"], parsed["preview"])
         files.update_job(job["id"], "succeeded", None, {"mapping": mapping})
+        if (f.get("stage") or "business_data") == "business_data":
+            from .ontology_state_service import schedule_data_rebuild
+            schedule_data_rebuild(db, cfg, f["user_id"], f["workflow_id"])  # kg_temp_2, from KG 0 only
 
         # Multi-Track Intelligence Pipeline: Trigger JSON DB Store, Guardrails, KPI Selection & RAG
         if f["ext"] in ("csv", "tsv", "xlsx", "xls"):

@@ -9,7 +9,8 @@ EMAIL_RE = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,120}\.[^@\s]{2,24}$")
 VALID_ROLES = {"data_architect", "data_analyst"}
 
 
-def _public(u, subscribed_apps=None):
+def _public(u, subscribed_apps=None, profile=(None, False)):
+    company_profile, is_profile_locked = profile
     return {
         "id": u["id"],
         "email": u["email"],
@@ -17,12 +18,17 @@ def _public(u, subscribed_apps=None):
         "role": u.get("role") or "data_architect",
         "selected_app": u.get("selected_app"),
         "subscribed_apps": list(subscribed_apps or []),
+        "company_profile": company_profile,
+        "is_profile_locked": is_profile_locked,
     }
 
 
 class AuthService:
     def __init__(self, db):
         self.users = UserRepository(db)
+
+    def _user_payload(self, uid):
+        return _public(self.users.by_id(uid), self.users.list_subscriptions(uid), self.users.company_profile(uid))
 
     def register(self, email, display_name, password, role="data_architect"):
         email = (email or "").strip().lower()
@@ -43,7 +49,7 @@ class AuthService:
         return {
             "token": token,
             "expires_at": exp.isoformat(),
-            "user": _public(self.users.by_id(uid), self.users.list_subscriptions(uid)),
+            "user": self._user_payload(uid),
         }
 
     def login(self, email, password):
@@ -57,7 +63,7 @@ class AuthService:
         return {
             "token": token,
             "expires_at": exp.isoformat(),
-            "user": _public(self.users.by_id(u["id"]), self.users.list_subscriptions(u["id"])),
+            "user": self._user_payload(u["id"]),
         }
 
     def logout(self, claims):
@@ -68,4 +74,4 @@ class AuthService:
         u = self.users.by_id(user_id)
         if not u:
             raise AuthError("Account no longer exists.")
-        return _public(u, self.users.list_subscriptions(user_id))
+        return _public(u, self.users.list_subscriptions(user_id), self.users.company_profile(user_id))

@@ -20,6 +20,24 @@ def dashboard(wf_id: int):
 
 
 @auth_required
+def business_value(wf_id: int):
+    """Saved company / client financial baseline for the Business Value Simulation tab (same access as the dashboard)."""
+    out = _svc().business_value(g.user_id, g.user_role, wf_id)
+    audit("analyst.business_value", "workflow", wf_id)
+    return jsonify(out)
+
+
+@auth_required
+def benchmarks(wf_id: int):
+    """Benchmarks table for the Business Value Simulation tab, generated from the workspace context and cached."""
+    from app.services.benchmark_service import BenchmarkService
+    refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
+    out = BenchmarkService(get_db(), current_app.config["APP_CONFIG"], llm()).get(g.user_id, g.user_role, wf_id, refresh=refresh)
+    audit("analyst.benchmarks", "workflow", wf_id)
+    return jsonify(out)
+
+
+@auth_required
 def chat(wf_id: int):
     """Read-only Q&A over the selected published model's own data. Access is re-checked on every request."""
     from app.services.analyst_chat_service import AnalystChatService

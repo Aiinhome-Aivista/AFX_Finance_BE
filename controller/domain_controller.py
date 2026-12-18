@@ -381,6 +381,15 @@ def save_custom_model():
     if existing_model:
         wf_id = existing_model.get("workflow_id")
 
+    # Completion guard: a NEW workspace needs a complete company profile (the user's own for a member, the client's
+    # for a consultant), whatever the caller is. Nothing has been written at this point.
+    org_type = "consultant" if data.get("org_type") == "consultant" else "member"
+    client_profile = None
+    if not existing_model:
+        from app.services.company_profile import CompanyProfileService, ensure_workspace_profile
+        client_profile = ensure_workspace_profile(
+            org_type, CompanyProfileService(db).get(user_id)["company_profile"], data.get("client_company_profile"))
+
     # 2. If saving a new model name (new workspace), ensure it never shares a workflow with another workspace
     if not wf_id:
         req_wf = data.get("wf") or request.headers.get("X-Workflow-Id") or request.args.get("wf")
@@ -453,6 +462,13 @@ def save_custom_model():
         "nodes_json=COALESCE(VALUES(nodes_json), nodes_json), edges_json=COALESCE(VALUES(edges_json), edges_json), updated_at=NOW()",
         (user_id, wf_id, name, slug, domain_name, nodes_json, edges_json)
     )
+
+    if not existing_model:
+        from app.repositories.workspaces import WorkspaceRepository
+        ws_row = WorkspaceRepository(db).by_name(user_id, name)
+        if ws_row:
+            WorkspaceRepository(db).update_details(
+                user_id, ws_row["id"], org_type=org_type, client_company_profile=client_profile)
 
     # Initialize dedicated blank database for this workspace
     from app.services.workspace_db_service import WorkspaceDbService

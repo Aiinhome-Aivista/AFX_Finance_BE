@@ -17,6 +17,7 @@ from controller import (
     file_controller,
     graph_controller,
     health_controller,
+    kg0_controller,
     workflow_controller,
 )
 
@@ -74,6 +75,42 @@ def create_app() -> Flask:
     @app.route("/api/auth/me", methods=["GET"])
     def api_auth_me():
         return auth_controller.me()
+
+    @app.route("/api/auth/company-profile", methods=["GET"])
+    def api_company_profile_get():
+        return kg0_controller.get_company_profile()
+
+    @app.route("/api/auth/company-profile", methods=["POST"])
+    def api_company_profile_save():
+        return kg0_controller.save_company_profile()
+
+    @app.route("/api/workspace/kg0", methods=["GET"])
+    def api_workspace_kg0():
+        return kg0_controller.get_kg0()
+
+    @app.route("/api/workspace/comparison", methods=["GET"])
+    def api_workspace_comparison():
+        return kg0_controller.get_comparison()
+
+    @app.route("/api/workspace/review-impact", methods=["POST"])
+    def api_workspace_review_impact():
+        return kg0_controller.get_review_impact()
+
+    @app.route("/api/workspace/review-comments", methods=["PUT"])
+    def api_workspace_review_comments():
+        return kg0_controller.save_review_comment()
+
+    @app.route("/api/workspace/base-template", methods=["PUT"])
+    def api_workspace_base_template():
+        return kg0_controller.save_base_template()
+
+    @app.route("/api/workspace/ontologies", methods=["GET"])
+    def api_workspace_ontologies():
+        return kg0_controller.get_ontologies()
+
+    @app.route("/api/workspace/kg0/generate", methods=["POST"])
+    def api_workspace_kg0_generate():
+        return kg0_controller.generate_kg0()
 
     # ============================================================
     # 3. Apps & Domains Endpoints
@@ -332,6 +369,14 @@ def create_app() -> Flask:
     @app.route("/api/published/<int:wf_id>/dashboard", methods=["GET"])
     def api_published_dashboard(wf_id):
         return analyst_controller.dashboard(wf_id)
+
+    @app.route("/api/published/<int:wf_id>/business-value", methods=["GET"])
+    def api_published_business_value(wf_id):
+        return analyst_controller.business_value(wf_id)
+
+    @app.route("/api/published/<int:wf_id>/benchmarks", methods=["GET"])
+    def api_published_benchmarks(wf_id):
+        return analyst_controller.benchmarks(wf_id)
 
     @app.route("/api/published/<int:wf_id>/chat", methods=["POST"])
     def api_published_chat(wf_id):

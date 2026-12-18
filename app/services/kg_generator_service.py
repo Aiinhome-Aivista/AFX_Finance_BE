@@ -238,6 +238,11 @@ class KGGeneratorService:
                 "readonly": False
             }
 
+        from flask import current_app
+        if current_app:
+            from .ontology_state_service import sync_business
+            sync_business(self.db, current_app.config["APP_CONFIG"], user_id, wf["id"])  # keep kg_temp_1 current
+
         # Add announcement to conversation so Chatbot is immediately grounded in the new graph
         try:
             from ..repositories.conversations import ConversationRepository

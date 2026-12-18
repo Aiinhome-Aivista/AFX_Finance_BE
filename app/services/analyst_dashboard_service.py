@@ -64,6 +64,37 @@ class AnalystDashboardService:
         wf["published"] = published
         return wf, domain
 
+    # ------------------------------------------------------------------ business value baseline
+    def business_value(self, user_id, role, workflow_id):
+        """The saved financial baseline behind a published workspace, for the Business Value Simulation tab.
+
+        Consultant workspace -> its client_company_profile; otherwise the creator's own company_profile. Access is the
+        same as the dashboard (analysts: published only), and only the name/nickname/financials are returned."""
+        from ..db import jload
+        wf, _domain = self.resolve_model(user_id, role, workflow_id)
+        ws = self.db.one(
+            "SELECT name, user_id, org_type, client_company_profile FROM custom_finance_models "
+            "WHERE workflow_id=%s ORDER BY id LIMIT 1", (wf["id"],)) or {}
+        owner_id = ws.get("user_id") or wf["user_id"]
+        if ws.get("org_type") == "consultant":
+            source, profile = "client_company_profile", jload(ws.get("client_company_profile"))
+        else:
+            source = "company_profile"
+            try:
+                row = self.db.one("SELECT company_profile FROM users WHERE id=%s", (owner_id,)) or {}
+            except Exception:  # database without the profile columns yet
+                row = {}
+            profile = jload(row.get("company_profile"))
+        profile = profile if isinstance(profile, dict) else None
+        fin = (profile or {}).get("financials")
+        return {
+            "workflow_id": wf["id"], "workspace_name": ws.get("name") or wf.get("name"),
+            "org_type": ws.get("org_type") or "member", "source": source,
+            "profile": None if not profile else {
+                "company_name": profile.get("company_name"), "company_nickname": profile.get("company_nickname"),
+                "financials": fin if isinstance(fin, dict) else None},
+        }
+
     # ------------------------------------------------------------------ data sources
     def _files(self, wf):
         """Processed files bound to the model's published graph version (older versions are excluded on purpose).

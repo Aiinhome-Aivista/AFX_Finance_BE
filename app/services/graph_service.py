@@ -121,6 +121,9 @@ class GraphService:
             self.graphs.insert_nodes(vid, state.node_list())
             self.graphs.insert_edges(vid, state.edge_list())
             self.wfs.on_version_created(wf, kind, latest is None)
+        if kind != "telemetry" and current_app:
+            from .ontology_state_service import sync_business
+            sync_business(self.db, current_app.config["APP_CONFIG"], user_id, wf["id"])  # keep kg_temp_1 current
         return number
 
     # ------------------------------------------------------------------ finalization

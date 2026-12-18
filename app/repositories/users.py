@@ -1,4 +1,8 @@
-from ..db import Session
+import pymysql
+
+from ..db import Session, jdump, jload
+
+_UNKNOWN_COLUMN = 1054  # MySQL error: the ALTER TABLE for company profiles has not been run yet
 
 
 class UserRepository:
@@ -28,6 +32,27 @@ class UserRepository:
             if row is not None:
                 row.setdefault("role", "data_architect")
             return row
+
+    def company_profile(self, uid):
+        """(company_profile dict | None, is_profile_locked bool). Kept separate from by_id() so sign-in keeps
+        working on a database that does not have these columns yet."""
+        try:
+            row = self.db.one("SELECT company_profile, is_profile_locked FROM users WHERE id=%s", (uid,))
+        except pymysql.err.MySQLError as e:
+            if not e.args or e.args[0] != _UNKNOWN_COLUMN:
+                raise
+            row = None
+        row = row or {}
+        return jload(row.get("company_profile")), bool(row.get("is_profile_locked"))
+
+    def save_company_profile(self, uid, profile, replace_incomplete=False):
+        """Saves the profile and locks it in one statement. One-time only: returns False if already locked."""
+        changed = self.db.execute(
+            "UPDATE users SET company_profile=%s, is_profile_locked=TRUE "
+            "WHERE id=%s" + ("" if replace_incomplete else " AND COALESCE(is_profile_locked, FALSE)=FALSE"),
+            (jdump(profile), uid),
+        )
+        return bool(changed)
 
     def list_subscriptions(self, uid):
         try:
