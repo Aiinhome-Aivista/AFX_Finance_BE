@@ -457,6 +457,10 @@ class AnalystChatService:
                               "Ask the Data Architect to upload the CSV/Excel file again.", "unanswerable": True, "follow_ups": [], "source": "rules"}
         schema = self._schema(tables)
 
+        kpi = self._kpi_answer(user_id, role, workflow_id, question)
+        if kpi:
+            return kpi
+
         spec, plan_src, plan_err, notes = None, "rules", None, []
         rp = self._rule_plan(question, tables)
         if rp:
@@ -476,6 +480,9 @@ class AnalystChatService:
                 plan_err = str(e)
                 log.info("chat plan via LLM failed (%s)", e)
         if spec is None:
+            rag = self._rag(user_id, role, workflow_id, question)
+            if rag:
+                return rag
             return {"answer": "I couldn't turn that into a reliable query over this model's data"
                               + (f" ({plan_err})" if plan_err else "") + ". Try naming the columns, e.g. one of the suggestions below.",
                     "unanswerable": True, "follow_ups": self._suggestions(tables), "source": plan_src}
@@ -492,6 +499,76 @@ class AnalystChatService:
                 "table": {"columns": result["columns"], "rows": result["rows"]},
                 "chart": self._chart(result), "spec": spec, "matched_rows": result["matched_rows"], "notes": notes,
                 "follow_ups": self._suggestions(tables, spec), "source": plan_src}
+
+    _KPI_WORDS = (
+        ("dso", re.compile(r"\bdso\b|days sales outstanding", re.I)),
+        ("oar", re.compile(r"outstanding (accounts )?receivable|\boar\b", re.I)),
+        ("art", re.compile(r"receivable(s)? turnover|\bart\b", re.I)),
+        ("aged_receivables", re.compile(r"aged? receivable|receivable(s)? aging|ageing", re.I)),
+        ("credit_concentration", re.compile(r"credit concentration|concentration ratio", re.I)),
+        ("payment_terms", re.compile(r"payment terms", re.I)),
+        ("dealer_count", re.compile(r"number of dealers|how many dealers|dealer count", re.I)),
+        ("zones", re.compile(r"zone distribution|dealers? (per|by) zone", re.I)),
+        ("gst_states", re.compile(r"gst state", re.I)),
+        ("dealer_regions", re.compile(r"geographical|dealers? (per|by) region", re.I)),
+        ("similarity_scores", re.compile(r"similarity score", re.I)),
+    )
+
+    def _kpi_answer(self, user_id, role, workflow_id, question):
+        """A question that names one of the workbook KPIs is answered from today's computed KPI, not re-derived."""
+        key = next((k for k, rx in self._KPI_WORDS if rx.search(question)), None)
+        if not key:
+            return None
+        try:
+            from .analyst_kpi_service import AnalystKpiService
+            out = AnalystKpiService(self.dash.db, self.dash.cfg, self.llm).kpis(user_id, role, workflow_id)
+        except Exception:
+            log.exception("chat KPI lookup failed")
+            return None
+        k = next((x for x in out.get("kpis", []) if x["key"] == key), None)
+        if not k:
+            return None
+        if k["status"] == "needs_data":
+            return None  # this data can't produce it: fall through to the normal query / retrieval path
+        text = f"{k['name']}: {k['display']} (as of {out['as_of']}, from {k['rows_used']:,} records)."
+        if k.get("note"):
+            text += " " + k["note"]
+        det = k.get("detail") or []
+        res = {"answer": text, "unanswerable": False, "follow_ups": [], "source": "kpi", "kpi": key}
+        if det and "label" in det[0]:
+            cols = [c for c in ("label", "amount", "count", "value", "share") if c in det[0]]
+            res["table"] = {"columns": cols, "rows": [[d.get(c) for c in cols] for d in det]}
+        return res
+
+    def _rag(self, user_id, role, workflow_id, question):
+        """Retrieval-augmented answer from the vector index when no reliable structured query exists. None if nothing relevant."""
+        try:
+            from .analyst_kpi_service import AnalystKpiService
+            svc = AnalystKpiService(self.dash.db, self.dash.cfg, self.llm)
+            hits = svc.retrieve(user_id, role, workflow_id, question, k=6)
+        except Exception:
+            log.exception("chat RAG retrieval failed")
+            return None
+        hits = [h for h in hits if h.get("kind") != "dealer"]
+        if not hits:
+            return None
+        sources = [{"kind": h["kind"], "source": h["source"], "text": h["text"][:300], "score": h["score"]} for h in hits]
+        answer = None
+        if self.llm:
+            ctx = "\n".join(f"[{i + 1}] {h['text']}" for i, h in enumerate(hits))
+            try:
+                raw = self.llm.complete_json(
+                    'Answer the question using ONLY the CONTEXT records from the uploaded data. Cite record numbers like [1]. '
+                    'If the context does not contain the answer, return {"answer": "", "found": false}. '
+                    'Return JSON {"answer": "...", "found": true}.',
+                    f"QUESTION: {question}\n\nCONTEXT:\n{ctx}", 700)
+                if isinstance(raw, dict) and raw.get("found") and str(raw.get("answer") or "").strip():
+                    answer = str(raw["answer"]).strip()
+            except Exception:
+                log.info("chat RAG answer via LLM failed", exc_info=True)
+        if answer is None:
+            answer = "Closest matching records in the uploaded data:\n" + "\n".join(f"- {s['text']}" for s in sources[:3])
+        return {"answer": answer, "unanswerable": False, "sources": sources, "follow_ups": [], "source": "rag"}
 
     @staticmethod
     def _suggestions(tables, spec=None):

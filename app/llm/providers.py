@@ -35,12 +35,15 @@ class OpenAIProvider(LLMProvider):
     def __init__(self, api_key, model, timeout, base_url=None):
         self.key, self.model = api_key, model
         self.timeout = int(timeout) if timeout else 120
-        self.url = (base_url or "https://api.openai.com/v1").rstrip("/") + "/chat/completions"
+        base = (base_url or "https://api.openai.com/v1").rstrip("/")
+        if base.endswith("/chat/completions"):      # accept a full endpoint too, never double it
+            base = base[: -len("/chat/completions")]
+        self.url = base + "/chat/completions"
 
     def complete(self, system, user, max_tokens=1200):
         headers = {"content-type": "application/json"}
         if self.key:
-            headers["authorization"] = f"Bearer {self.key}"
+            headers["Authorization"] = f"Bearer {self.key}"
         try:
             r = requests.post(self.url, timeout=self.timeout, headers=headers,
                               json={"model": self.model, "max_tokens": max_tokens, "temperature": 0.2,
@@ -88,7 +91,7 @@ class OllamaProvider(LLMProvider):
         except (KeyError, ValueError, TypeError):
             raise LLMError("Unexpected LLM response shape.")
 
-    def complete_json(self, system, user, max_tokens=2500):
+    def complete_json(self, system, user, max_tokens=2500, temperature=0.2):
         messages = []
         if system:
             messages.append({"role": "system", "content": system + "\n\nRespond ONLY with a valid JSON object matching the requested schema."})
@@ -99,7 +102,7 @@ class OllamaProvider(LLMProvider):
                 "messages": messages,
                 "stream": False,
                 "format": "json",
-                "options": {"num_predict": max_tokens, "temperature": 0.2}
+                "options": {"num_predict": max_tokens, "temperature": temperature}
             })
         except requests.RequestException as e:
             raise LLMError(f"LLM request failed: {e}")

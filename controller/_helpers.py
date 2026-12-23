@@ -8,6 +8,32 @@ from app.services.reference_service import ReferenceService
 from app.services.workflow_service import WorkflowService
 
 
+ALL_MODELS_NAME = "Finance Knowledge Graph (All Models)"
+
+
+def is_all_models():
+    """The user pressed Next on the Template step with 'All Models' active (no single sub-domain F1-F8 chosen)."""
+    return (request.headers.get("X-Finance-Scope") or request.args.get("scope") or "").lower() == "all"
+
+
+def scoped_domain(domain):
+    """The domain as the chat should see it: the whole Finance Knowledge Graph when 'All Models' is active, else unchanged."""
+    if domain and is_all_models():
+        return {**domain, "name": ALL_MODELS_NAME, "all_models": True, "real_name": domain["name"]}
+    return domain
+
+
+def scope_snapshot(out, domain):
+    """Older conversations stored their welcome line with the anchor sub-domain's name; show the active scope instead."""
+    real = (domain or {}).get("real_name")
+    if real and isinstance(out, dict):
+        for m in out.get("messages") or []:
+            for k, v in list(m.items()):
+                if isinstance(v, str) and f"Welcome to “{real}”" in v:
+                    m[k] = v.replace(f"Welcome to “{real}”", f"Welcome to “{ALL_MODELS_NAME}”")
+    return out
+
+
 def json_body():
     data = request.get_json(silent=True)
     if not isinstance(data, dict):

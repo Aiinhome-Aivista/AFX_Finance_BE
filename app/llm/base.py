@@ -12,7 +12,7 @@ class LLMProvider:
     def complete(self, system: str, user: str, max_tokens: int = 1200) -> str:  # pragma: no cover - interface
         raise NotImplementedError
 
-    def complete_json(self, system: str, user: str, max_tokens: int = 1500) -> dict:
+    def complete_json(self, system: str, user: str, max_tokens: int = 1500, temperature: float = None) -> dict:
         raw = self.complete(system + "\n\nRespond with a single JSON object and nothing else.", user, max_tokens)
         return parse_json_object(raw)
 

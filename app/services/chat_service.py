@@ -67,6 +67,32 @@ class ChatService:
             wf = self.wfs.get_wf(user_id, domain, required=True)
         return wf
 
+    def _all_models_ctx(self, state):
+        """Context for the combined scope: the whole Finance Knowledge Graph (every sub-domain) plus this workspace's own entities."""
+        try:
+            ov = self.refs.overview_graph()
+        except Exception:  # noqa: BLE001 - fall back to the working graph alone
+            ov = {}
+        lines, seen = [], set()
+        for n in (ov.get("nodes") or [])[:140]:
+            name = n.get("name") or n.get("n") or n.get("id")
+            grp = n.get("group_name") or n.get("d") or ""
+            if name and name not in seen:
+                seen.add(name)
+                lines.append(f"- {name} [{grp}]")
+        mine = self._full_graph_ctx(state)
+        edges = []
+        names = {n.get("id") or n.get("key"): n.get("name") or n.get("n") for n in ov.get("nodes") or []}
+        for e in (ov.get("edges") or [])[:60]:
+            s_, t_ = e.get("source") or e.get("srcId"), e.get("target") or e.get("tgtId")
+            edges.append(f"- {names.get(s_, s_)} —[{e.get('label', 'relates to')}]→ {names.get(t_, t_)}")
+        return {
+            "entity_count": len(lines) or mine["entity_count"],
+            "relationship_count": len(edges) or mine["relationship_count"],
+            "entities_text": "ALL FINANCE SUB-DOMAINS (F1-F8):\n" + "\n".join(lines) + "\n\nENTITIES CUSTOMISED IN THIS WORKSPACE:\n" + mine["entities_text"],
+            "relationships_text": "\n".join(edges) or mine["relationships_text"],
+        }
+
     def _node_ctx(self, state, key):
         n = state.nodes[key]
         rels = []
@@ -78,7 +104,39 @@ class ChatService:
         return {"key": key, "name": n["name"], "definition": n["definition"], "attributes": n["attributes"], "formulas": n["formulas"],
                 "relationships": rels[:14], "evidence": n.get("evidence"), "client_notes": n.get("notes")}
 
-    def _full_graph_ctx(self, state):
+    def _company_ctx(self):
+        """What the company's own website and annual report said (segments, products, plants/regions, cost drivers, risks, leaders), read
+        from this workspace's saved company graph; '' when the company has not been researched."""
+        try:
+            from flask import g
+            wf = getattr(g, "_active_wf", None)
+            if not wf:
+                return ""
+            cached = getattr(g, "_company_ctx", None)
+            if cached is not None:
+                return cached
+            row = self.db.one("SELECT kg_0 FROM custom_finance_models WHERE workflow_id=%s ORDER BY id LIMIT 1", (wf["id"],)) or {}
+            from app.db import jload
+            from .company_intel import context_text
+            kg0 = jload(row.get("kg_0")) or {}
+            text = context_text(kg0.get("research"))
+            if text:
+                text = f"COMPANY-SPECIFIC CONTEXT for {kg0.get('company') or 'this company'} (from its official website and annual report):\n{text}\n\n"
+            g._company_ctx = text
+            return text
+        except Exception:  # noqa: BLE001 - the interview works without it
+            return ""
+
+    def _full_graph_ctx(self, state, domain=None):
+        ctx = self._full_graph_ctx_base(state, domain)
+        company = self._company_ctx()
+        if company:
+            ctx = {**ctx, "entities_text": company + ctx["entities_text"]}
+        return ctx
+
+    def _full_graph_ctx_base(self, state, domain=None):
+        if domain and domain.get("all_models"):
+            return self._all_models_ctx(state)
         nodes_summary = []
         for k, n in list(state.nodes.items())[:35]:
             attrs = ", ".join(n.get("attributes", [])[:5]) or "none"
@@ -191,7 +249,7 @@ class ChatService:
             if txt and ans:
                 past_qa.append(f"Q: {txt}\nA: {ans}")
 
-        g_ctx = self._full_graph_ctx(state)
+        g_ctx = self._full_graph_ctx(state, domain)
         question_idx = sum(1 for q in qs if q.get("status") in ("answered", "skipped") and not q.get("is_followup")) + 1
 
         sys_prompt = (
@@ -208,6 +266,7 @@ class ChatService:
             f"4. If a further question is needed to clarify an important unexplored aspect of this domain (e.g. custom organizational hierarchies, specific gross-to-net deductions, variance tracking, or calculation formulas):\n"
             f"   - Ground the question deeply in the active entities, attributes, formulas, or connections shown above.\n"
             f"   - Pick an entity or process area that hasn't been thoroughly explored yet.\n"
+            f"   - When COMPANY-SPECIFIC CONTEXT is shown above, make the question about THIS company: name its own business segments, products, plants/regions, cost drivers or risks from that context and relate them to “{domain['name']}” (e.g. how a named segment is planned, reported or costed). Never ask a generic question when a company-specific one fits.\n"
             f"   - NEVER repeat previously asked questions or concepts.\n"
             f"   - Ask exactly ONE clear, friendly, and practical question for the user to answer."
         )
@@ -678,7 +737,7 @@ class ChatService:
             if SKIP_RE.match(text):
                 return extract(q["topic"], q["node_key"], state, text), None
             try:
-                g_ctx = self._full_graph_ctx(state)
+                g_ctx = self._full_graph_ctx(state, domain)
                 curr_node = self._node_ctx(state, q["node_key"]) if q["node_key"] in state.nodes else {}
                 payload = {
                     "DOMAIN": domain["name"],
@@ -827,7 +886,7 @@ class ChatService:
             return self.snapshot(user_id, wf, self.convs.get(user_id, wf["id"]), new_from_id=last_id)
 
         # Context build: full knowledge graph
-        g_ctx = self._full_graph_ctx(state)
+        g_ctx = self._full_graph_ctx(state, domain)
         selected_ctx = self._node_ctx(state, node_key) if node_key and node_key in state.nodes else None
 
         sys_prompt = (

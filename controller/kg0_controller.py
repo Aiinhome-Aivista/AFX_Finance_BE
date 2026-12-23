@@ -25,6 +25,27 @@ def get_company_profile():
 
 @auth_required
 @role_required("data_architect")
+def search_companies():
+    """Autocomplete for the Company name box. Always 200 with a (possibly empty) list."""
+    from app.services import company_search
+    return jsonify({"companies": company_search.search(request.args.get("q"))})
+
+
+@auth_required
+@role_required("data_architect")
+def company_baseline():
+    """Verified multi-year figures from the company's own official documents, in USD. Never an error for 'nothing found'."""
+    from app.services import company_baseline as cb
+    name = str(request.args.get("name") or "").strip()
+    if len(name) < 2:
+        raise ValidationError("Enter the company name first.")
+    out = cb.lookup(name, current_app.config["APP_CONFIG"], current_app.extensions.get("llm"), website=request.args.get("website") or None)
+    audit("company.baseline", "company", name[:60])
+    return jsonify(out)
+
+
+@auth_required
+@role_required("data_architect")
 def save_company_profile():
     out = CompanyProfileService(get_db()).save(g.user_id, json_body())
     audit("company_profile.save", "user", g.user_id)
@@ -46,6 +67,20 @@ def _profile_for(ws):
     if ws.get("org_type") == "consultant":
         return ws.get("client_company_profile")
     return CompanyProfileService(get_db()).get(g.user_id)["company_profile"]
+
+
+@auth_required
+@role_required("data_architect")
+def workspace_company_profile():
+    """Which Company Profile the open workspace was created with: the user's own ('own') or a client's ('client').
+    Never an error: with no workspace open (or an unknown one) the answer is simply that there is no workspace context."""
+    name = str(request.args.get("model") or request.headers.get("X-Model-Name") or "").strip()
+    ws = WorkspaceRepository(get_db()).by_name(g.user_id, name) if name else None
+    if not ws:
+        return jsonify({"mode": None, "workspace_name": name or None, "company_profile": None})
+    client = ws.get("org_type") == "consultant"
+    profile = ws.get("client_company_profile") if client else None
+    return jsonify({"mode": "client" if client else "own", "workspace_name": ws["name"], "company_profile": profile})
 
 
 @auth_required
@@ -131,7 +166,10 @@ def get_comparison():
     service = ontology_state_service.OntologyStateService(get_db(), current_app.config["APP_CONFIG"])
     base, source, _ = service.base_of(ws)
     out = ontology_compare.compare(base, business, None if building else data)
-    return jsonify({**out, "workspace_id": ws["id"], "base_source": source, "building": building,
+    from app.services import all_models_review as amr
+    reference = ReferenceService(get_db()).overview_graph() if source == "kg_0" else {}
+    company = amr.company_summary(base if source == "kg_0" else None, reference.get("nodes", []), reference.get("edges", []))
+    return jsonify({**out, "company_research": company, "workspace_id": ws["id"], "base_source": source, "building": building,
                     "has_business": bool(business), "has_data": bool(data) and not building,
                     "review_comments": ws.get("review_comments") or {},
                     "selected_base_template": ws.get("selected_base_template")})

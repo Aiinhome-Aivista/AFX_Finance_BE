@@ -2,7 +2,7 @@ import logging
 from flask import Flask, make_response, request
 from flask_cors import CORS
 
-from .config import Config
+from .config import Config, describe_llm
 from .db import close_db
 from .errors import register_error_handlers
 from .llm import build_provider
@@ -46,6 +46,7 @@ def create_base_app(config: Config | None = None, llm_factory=None) -> Flask:
         response.headers["Access-Control-Allow-Headers"] = "*"
         return response
 
+    logging.getLogger(__name__).info(describe_llm(cfg))
     app.extensions["llm"] = llm_factory() if llm_factory else build_provider(cfg)
     app.teardown_appcontext(close_db)
     register_error_handlers(app)

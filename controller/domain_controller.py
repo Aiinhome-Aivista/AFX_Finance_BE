@@ -10,7 +10,7 @@ from app.security import auth_optional, auth_required, role_required
 from app.repositories.workflows import WorkflowRepository
 from app.services.reference_service import ReferenceService
 from app.services.workflow_service import WorkflowService
-from ._helpers import audit, domain_wf, json_body, resolve_workspace_wf
+from ._helpers import audit, domain_wf, is_all_models, json_body, resolve_workspace_wf
 
 
 def _flag(name, default=True):
@@ -929,10 +929,47 @@ def workspace_journey():
             "updated_at": r["updated_at"].isoformat() if r.get("updated_at") else None
         })
 
+    if is_all_models():
+        from app.services import all_models_review as amr
+        row = db.one("SELECT kg_0 FROM custom_finance_models WHERE user_id = %s AND name IN (" + placeholders + ") ORDER BY id LIMIT 1",
+                     tuple([user_id] + variants)) or {}
+        from app.db import jload
+        anchor = active_journey[0]["domain_slug"] if active_journey else (rows[0]["domain_slug"] if rows else "planning-budgeting-forecasting")
+        active_journey = [amr.journey_entry(active_journey, jload(row.get("kg_0")), name_clean, anchor, urllib.parse.quote_plus(name_s))]
+
+    _attach_activity_log(db, user_id, name_clean, rows, active_journey)
     return jsonify({
         "workspace_name": name_clean,
         "journey": active_journey
     })
+
+
+def _attach_activity_log(db, user_id, name_clean, rows, journey):
+    """Adds the page-by-page activity log (and the real status) to every journey entry. Never breaks the journey card."""
+    if not journey:
+        return
+    try:
+        from app.repositories.workspaces import WorkspaceRepository
+        from app.services import journey_log
+        ws = WorkspaceRepository(db).by_name(user_id, name_clean) or {}
+        all_scope = is_all_models()
+        all_ids = [r["id"] for r in rows]
+        all_slugs = list(dict.fromkeys(r["domain_slug"] for r in rows))
+        for item in journey:
+            is_all = item.get("domain_slug") == "all-models"
+            ids = all_ids if is_all else [item["workflow_id"]]
+            slugs = all_slugs if is_all else [item["domain_slug"]]
+            log_ = journey_log.build(db, user_id, ws, item, ids, slugs, [name_clean], all_scope or is_all)
+            item["steps"] = log_["steps"]
+            item["status_key"], item["status_text"] = log_["status_key"], log_["status_text"]
+            item["finalized_at"] = log_["finalized_at"]
+            # a workspace that was only published for sharing is not finalized: Step 5 decides
+            item["is_finalized"] = log_["finalized"]
+            if not log_["finalized"] and item.get("checkpoint_key") == "finalized":
+                key, label, color = (("data_input", "Data Input", "sky") if item.get("files_count") else ("business_input", "Business Input", "indigo"))
+                item.update(checkpoint=label, checkpoint_key=key, checkpoint_badge=label, checkpoint_color=color)
+    except Exception:  # noqa: BLE001
+        current_app.logger.exception("journey activity log failed")
 
 
 @auth_required
@@ -1210,6 +1247,26 @@ def workspace_review():
             except Exception as ex:
                 log.warning("Error comparing graph for domain %s: %s", slug, ex)
 
+    all_scope = is_all_models()
+    if all_scope:  # the whole Finance Knowledge Graph is in play: every cluster is active, and the company research counts as additions
+        from app.services import all_models_review as amr
+        from app.db import jload
+        worked_domain_keys = {str(d.get("code") or "").lower() for d in base_overview.get("domains", []) if d.get("code")} or worked_domain_keys
+        row = db.one("SELECT kg_0 FROM custom_finance_models WHERE user_id = %s AND name IN (" + placeholders + ") ORDER BY id LIMIT 1",
+                     tuple([user_id] + variants)) or {}
+        c_nodes, c_edges = amr.company_delta(jload(row.get("kg_0")), base_nodes, base_edges)
+        for n in c_nodes:
+            k = str(n.get("key") or n.get("id"))
+            base_nodes.append({**n, "id": k, "key": k, "name": n.get("name") or k, "n": n.get("name") or k, "role": "client", "origin": "custom", "is_new": True})
+            all_nodes_added.append({"key": k, "name": n.get("name") or k, "definition": n.get("definition") or n.get("def") or "",
+                                    "group_name": n.get("group_name"), "attributes": n.get("attributes") or [], "company_research": True,
+                                    "domain_name": amr.ALL_NAME, "is_new": True})
+        for e in c_edges:
+            base_edges.append({**e, "id": f"{e['source']}->{e['target']}", "is_new": True})
+            all_edges_added.append({**e, "company_research": True})
+        total_counts["nodes_added"] += len(c_nodes)
+        total_counts["edges_added"] += len(c_edges)
+
     # Tag all nodes in base_nodes with whether their domain is worked on
     for n in base_nodes:
         n_d = str(n.get("group_key") or n.get("d") or "").lower()
@@ -1219,7 +1276,8 @@ def workspace_review():
         "ok": True,
         "workspace_name": name_clean,
         "worked_domains": worked_domains,
-        "worked_domain_keys": list(worked_domain_keys),
+        "worked_domain_keys": sorted(worked_domain_keys),
+        "scope": "all" if all_scope else "domain",
         "graph": {
             "nodes": base_nodes,
             "edges": base_edges,
@@ -1354,6 +1412,7 @@ def workspace_finalize():
         tuple([user_id] + variants)
     )
 
+    audit("workspace.finalize", "workspace", name_clean[:60], {"domains": [d["domain_code"] for d in finalized_domains]})
     return jsonify({
         "ok": True,
         "workspace_name": name_clean,

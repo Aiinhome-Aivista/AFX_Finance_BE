@@ -35,11 +35,48 @@ def _formulas(node):
     return _strings(node.get("formulas") or node.get("f"))
 
 
+_CODE = re.compile(r"^[A-Z][A-Z0-9]{1,11}$")  # BANKN, BELNR, BUKRS: a raw SAP field code, not a business concept
+
+
+def is_technical(name, columns=frozenset(), base_entity=False):
+    """Raw database field codes (BANKN, BELNR, snake_case_columns ...) are not entities a reviewer can decide on."""
+    n = str(name or "").strip()
+    if not n:
+        return False
+    if n.upper() in columns or n in columns:
+        return True
+    if base_entity or " " in n:
+        return False
+    return bool(_CODE.match(n)) or bool(re.fullmatch(r"[A-Za-z0-9]+(_[A-Za-z0-9]+)+", n))
+
+
+def explain_data(name, definition, sources):
+    """What the Data Input found, in plain words: what it is, which table and column, and example values."""
+    if not sources:
+        return ""
+    parts = []
+    for s in sources[:3]:
+        cols = s.get("columns") or []
+        where = f"the table “{s['table']}”" if s.get("table") else "the uploaded file"
+        text = f"In {where} (file {s.get('file')})"
+        if cols:
+            shown = []
+            for c in cols[:4]:
+                ex = (s.get("samples") or {}).get(c)
+                shown.append(f"“{c}”" + (f" with values such as {', '.join(map(str, ex))}" if ex else ""))
+            text += f", the column{'s' if len(shown) > 1 else ''} " + "; ".join(shown)
+        else:
+            text += f", mentions of {name}"
+        parts.append(text)
+    meaning = f"{name} {('means ' + definition.rstrip('.')) if definition else 'is a business concept in this finance model'}."
+    return f"{meaning} Your data supports it like this: " + ". ".join(parts) + "."
+
+
 def side_change(before, after):
     """What one input did to one entity."""
     out = {"status": "unchanged", "renamed_from": None, "definition": None, "attributes_added": [],
            "attributes_removed": [], "formulas_added": [], "formulas_removed": [], "notes_changed": False,
-           "data_sources": []}
+           "data_sources": [], "data_explanation": ""}
     if after is None:
         if before is not None:
             out["status"] = "removed"
@@ -56,6 +93,7 @@ def side_change(before, after):
         out[f"{field}_removed"] = [v for v in was if v not in now]
     out["notes_changed"] = before is not None and (old.get("notes") or None) != (after.get("notes") or None)
     out["data_sources"] = after.get("data_sources") or []
+    out["data_explanation"] = explain_data(_name(after), _definition(after) or _definition(old), out["data_sources"])
     if before is None:
         out["status"] = "added"
     elif any(v for k, v in out.items() if k != "status"):
@@ -89,12 +127,18 @@ def compare(base, business, data):
             sides["kg_temp_2"][other] = sides["kg_temp_2"].pop(key)
             business_added.pop(norm(node))
 
+    columns = {str(c).upper() for x in ((data or {}).get("extracted") or {}).values()
+               for e in x.get("entities", []) for c in e.get("columns", [])}
+    technical = set()
     items, names = [], {}
     keys = list(dict.fromkeys([*base_nodes, *sides["kg_temp_1"], *sides["kg_temp_2"]]))
     for key in keys:
         before = base_nodes.get(key)
         first = sides["kg_temp_1"].get(key) or sides["kg_temp_2"].get(key) or before
         names[key] = _name(first)
+        if is_technical(names[key], columns, base_entity=before is not None):
+            technical.add(key)
+            continue  # raw database field: not shown on Review, not counted
         one, two = (side_change(before, sides[s].get(key)) for s in CHOICES)
         if one == two:
             continue  # untouched, or both inputs made the very same change
@@ -121,6 +165,8 @@ def compare(base, business, data):
         one, two = status(edge, one_edges), status(edge, two_edges)
         if one != two:
             source, target, label = edge
+            if source in technical or target in technical:
+                continue
             relationships.append({"id": f"edge:{source}|{target}|{label}", "source_name": names.get(source, source),
                                   "target_name": names.get(target, target), "label": label,
                                   "kg_temp_1": one, "kg_temp_2": two})

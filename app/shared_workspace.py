@@ -13,7 +13,7 @@ from flask import g, request
 from .errors import ForbiddenError
 
 # GET endpoints that read one workspace's data
-READ_RE = re.compile(r"^/api/(domains/[^/]+/[^/]+|workspace/(kg0|comparison|journey|review|ontologies))(/.*)?$")
+READ_RE = re.compile(r"^/api/(domains/[^/]+/[^/]+|workspace/(kg0|comparison|journey|review|ontologies|company-profile))(/.*)?$")
 # non-GET endpoints that only read (an LLM write-up of the change) and so stay allowed
 READ_POSTS = {"/api/workspace/review-impact"}
 # everything that edits a workspace

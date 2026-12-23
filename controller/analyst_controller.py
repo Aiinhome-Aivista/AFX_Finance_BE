@@ -38,6 +38,16 @@ def benchmarks(wf_id: int):
 
 
 @auth_required
+def kpis(wf_id: int):
+    """Workbook KPIs computed from the model's uploaded data; recomputed once a day (or on refresh)."""
+    from app.services.analyst_kpi_service import AnalystKpiService
+    refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
+    out = AnalystKpiService(get_db(), current_app.config["APP_CONFIG"], llm()).kpis(g.user_id, g.user_role, wf_id, refresh=refresh)
+    audit("analyst.kpis", "workflow", wf_id)
+    return jsonify(out)
+
+
+@auth_required
 def chat(wf_id: int):
     """Read-only Q&A over the selected published model's own data. Access is re-checked on every request."""
     from app.services.analyst_chat_service import AnalystChatService

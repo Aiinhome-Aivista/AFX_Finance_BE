@@ -11,13 +11,13 @@ import math
 
 # key: (label, default) -- no range limits: the only rule on a driver is that it is a number greater than 0. The 15 drivers of the reference "Value drivers" card, in its order
 DRIVERS = {
-    "revenueM": ("Annual revenue ($M)", 500),
+    "revenueM": ("Annual revenue (₹ Cr)", 500),
     "financeFtes": ("Finance FTEs (total)", 40),
-    "fteCostK": ("Fully-loaded cost per FTE ($K/yr)", 65),
+    "fteCostK": ("Fully-loaded cost per FTE (₹K/yr)", 65),
     "invoices": ("Vendor invoices per year", 60000),
-    "costPerInvoice": ("Cost per invoice processed ($)", 8),
+    "costPerInvoice": ("Cost per invoice processed (₹)", 8),
     "errorRate": ("Invoice/transaction error rate (%)", 3),
-    "errorCost": ("Cost per error/exception ($)", 45),
+    "errorCost": ("Cost per error/exception (₹)", 45),
     "apFtes": ("AP / P2P FTEs", 8),
     "arFtes": ("AR / collections FTEs", 6),
     "closeFtes": ("Close & reporting FTEs", 8),

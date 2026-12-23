@@ -387,31 +387,20 @@ class TelemetryIngestionService:
                 "kind": "aggregate"
             })
 
-        # ChromaDB Indexing
-        chroma_indexed = False
+        # Local vector index (numpy hashed TF-IDF): needs no extra packages, is saved to disk, and is what the Data Analyst's
+        # retrieval reads. It replaces the ChromaDB / BM25 builders, whose packages are not installed.
+        indexed = False
         try:
-            import chromadb
-            client = chromadb.Client()
-            collection = client.get_or_create_collection(name=f"telemetry_{slug.replace('-', '_')[:32]}")
-            collection.upsert(
-                ids=[c["id"] for c in chunks],
-                documents=[c["text"] for c in chunks],
-                metadatas=[{"kind": c["kind"], "workflow_id": workflow_id} for c in chunks]
-            )
-            chroma_indexed = True
-            log.info("ChromaDB vector collection indexed with %d chunks", len(chunks))
+            from pathlib import Path
+            from . import vector_store as vs
+            idx = vs.VectorIndex.build([{"kind": c["kind"], "source": upload_id, "text": c["text"]} for c in chunks])
+            safe = "".join(ch for ch in str(upload_id) if ch.isalnum())[:24]
+            idx.save(Path(self.cfg.UPLOAD_DIR) / "_vector_store" / f"telemetry_wf{int(workflow_id)}_{safe}")
+            indexed = True
+            log.info("Vector index saved with %d chunks", len(chunks))
         except Exception as e:
-            log.warning("ChromaDB index builder skipped: %s", e)
-
-        # BM25 Keyword Indexing
-        bm25_ready = False
-        try:
-            from rank_bm25 import BM25Okapi
-            tokenized_corpus = [c["text"].lower().split() for c in chunks]
-            bm25 = BM25Okapi(tokenized_corpus)
-            bm25_ready = True
-        except Exception as e:
-            log.warning("BM25 index build skipped: %s", e)
+            log.warning("Vector index build skipped: %s", e)
+        chroma_indexed = bm25_ready = indexed
 
         return {
             "chunks_count": len(chunks),

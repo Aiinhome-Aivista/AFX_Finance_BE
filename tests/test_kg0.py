@@ -15,6 +15,7 @@ class LLM:
 
 
 def _offline(monkeypatch, found=True):
+    monkeypatch.setattr(kg0_service, "_research", lambda n, p, l: None)  # no network: the official-site research has its own tests
     monkeypatch.setattr(research, "wikipedia", lambda n: {"title": n, "text": "Acme makes Steel and Rebar.", "qid": "Q1", "url": "https://w/acme"} if found else None)
     monkeypatch.setattr(research, "wikidata", lambda q: None)
     monkeypatch.setattr(research, "screener", lambda n, s=None: None)

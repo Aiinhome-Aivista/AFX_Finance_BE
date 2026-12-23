@@ -143,9 +143,23 @@ def file_entities(parsed, filename):
     return [(stem, parsed.get("terms") or [])]
 
 
+def file_profiles(parsed):
+    """[{column: {"type", "examples"}}] parallel to file_entities (empty for documents)."""
+    meta = parsed.get("metadata") or {}
+    def prof(cols):
+        return {c["name"]: {"type": c.get("type"), "examples": c.get("examples") or []} for c in cols}
+    if meta.get("kind") == "workbook":
+        return [prof(sh["column_profile"]) for sh in meta.get("sheets", []) if sh["column_profile"]]
+    if meta.get("column_profile"):
+        return [prof(meta["column_profile"])]
+    return [{}]
+
+
 def extract_file(parsed, filename, llm):
     """The reusable facts of one file: its data entities plus (optionally) LLM-found, text-grounded entities."""
-    entities = [{"label": label, "columns": cols[:60]} for label, cols in file_entities(parsed, filename)][:30]
+    profiles = file_profiles(parsed)
+    entities = [{"label": label, "columns": cols[:60], "profile": (profiles[i] if i < len(profiles) else {})}
+                for i, (label, cols) in enumerate(file_entities(parsed, filename))][:30]
     preview = parsed.get("preview") or {}
     corpus = parsed.get("text") or "\n".join(
         [", ".join(e["columns"]) for e in entities]
@@ -186,7 +200,11 @@ def apply_file(graph, file_id, extraction):
         for target, columns in columns_by_node.items():
             graph.add_edge(key, target, "provides_data_for")
             node = graph.nodes[target]
-            node.setdefault("data_sources", []).append({"file": filename, "columns": list(dict.fromkeys(columns))[:20]})
+            cols = list(dict.fromkeys(columns))[:20]
+            profile = entity.get("profile") or {}
+            node.setdefault("data_sources", []).append({
+                "file": filename, "table": entity["label"], "columns": cols,
+                "samples": {c: (profile[c].get("examples") or [])[:4] for c in cols if c in profile and profile[c].get("examples")}})
             if node.get("change_state") != "added":
                 node["change_state"] = "changed"
 
@@ -265,6 +283,15 @@ class OntologyStateService:
                        for slug, number, baseline, latest in versions]
             state = {**graph.dump(), "base_source": source, "base_generated_at": generated_at,
                      "domains": domains, "generated_at": _now()}
+        if state is None:
+            # No Business Input answers yet, but the company research (official website / annual report) already put the company's own
+            # segments, products, locations, cost drivers and risks into KG 0: that IS business input, so the Business Input ontology is
+            # KG 0 with that context rather than "nothing".
+            from .all_models_review import company_delta
+            base, source, generated_at = self.base_of(ws)
+            if company_delta(base)[0]:
+                state = {**Graph(base).dump(), "base_source": source, "base_generated_at": generated_at, "domains": [],
+                         "company_research": True, "generated_at": _now()}
         self.workspaces.update_details(user_id, ws["id"], kg_temp_1=state)
         return state
 
@@ -279,7 +306,8 @@ class OntologyStateService:
         if not state:
             return bool(files)
         _, source, generated_at = self.base_of(ws)
-        return ([f["id"] for f in state.get("files", [])] != [f["id"] for f in files]
+        no_examples = any("profile" not in e for x in (state.get("extracted") or {}).values() for e in x.get("entities", []))
+        return (no_examples or [f["id"] for f in state.get("files", [])] != [f["id"] for f in files]
                 or state.get("base_source") != source or state.get("base_generated_at") != generated_at)
 
     def _read(self, f):
@@ -291,6 +319,17 @@ class OntologyStateService:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(blob)
         return PARSERS[f["ext"]](path)
+
+    def _backfill_profiles(self, extraction, f):
+        """Older cached extractions have no example values; add them from the file without calling the model again."""
+        try:
+            parsed = self._read(f)
+            profiles = file_profiles(parsed) if parsed else []
+        except Exception:  # noqa: BLE001
+            log.warning("could not read example values for file %s", f["id"], exc_info=True)
+            profiles = []
+        for i, e in enumerate(extraction.get("entities", [])):
+            e["profile"] = profiles[i] if i < len(profiles) else {}
 
     def rebuild_data(self, user_id, ws):
         files = self.data_files(user_id, ws)
@@ -304,6 +343,8 @@ class OntologyStateService:
                 try:
                     if key in cache:
                         extracted[key] = cache[key]
+                        if any("profile" not in e for e in extracted[key].get("entities", [])):
+                            self._backfill_profiles(extracted[key], f)
                     else:
                         parsed = self._read(f)
                         if parsed:

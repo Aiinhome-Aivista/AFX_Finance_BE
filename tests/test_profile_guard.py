@@ -132,3 +132,29 @@ def test_business_value_uses_client_profile_for_consultant_and_owner_profile_for
     assert "description" not in member["profile"] and "website" not in member["profile"]
     empty = _value_service({"name": "W", "user_id": 7, "org_type": "member"}, None).business_value(1, "data_architect", 5)
     assert empty["profile"] is None
+
+
+def test_workspace_company_profile_tells_own_from_client(monkeypatch):
+    from flask import Flask, g
+    from controller import kg0_controller as kc
+
+    rows = {"Own WS": {"name": "Own WS", "org_type": "member", "client_company_profile": None},
+            "Client WS": {"name": "Client WS", "org_type": "consultant", "client_company_profile": {"company_name": "Client Co"}}}
+
+    class Repo:
+        def __init__(self, db): pass
+        def by_name(self, uid, name): return rows.get(name)
+
+    monkeypatch.setattr(kc, "WorkspaceRepository", Repo)
+    monkeypatch.setattr(kc, "get_db", lambda: None)
+    app = Flask(__name__)
+
+    def ask(q):
+        with app.test_request_context("/api/workspace/company-profile" + q):
+            g.user_id, g.user_role = 1, "data_architect"
+            return kc.workspace_company_profile.__wrapped__.__wrapped__().get_json()
+
+    assert ask("?model=Own WS")["mode"] == "own"
+    c = ask("?model=Client WS")
+    assert c["mode"] == "client" and c["company_profile"]["company_name"] == "Client Co"
+    assert ask("?model=Nope")["mode"] is None and ask("")["mode"] is None

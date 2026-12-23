@@ -33,3 +33,21 @@ def test_a_missing_input_reports_no_changes_instead_of_removals():
         ("Same", "removed", "unchanged")]
     assert out["relationships"][0]["kg_temp_1"] == "removed" and out["relationships"][0]["kg_temp_2"] is None
     assert compare(BASE, None, None) == {"items": [], "relationships": []}
+
+
+def test_raw_field_codes_are_not_review_cards_and_data_side_is_explained():
+    from app.services import ontology_compare as oc
+    base = {"nodes": [{"key": "ar", "name": "Receivables", "definition": "Money customers owe"}], "edges": []}
+    data = {"nodes": [dict(base["nodes"][0], data_sources=[{"file": "bsid.csv", "table": "Open Items", "columns": ["DMBTR"],
+                                                            "samples": {"DMBTR": ["1200.50", "88"]}}]),
+                      {"key": "data:1:0", "name": "BANKN"}, {"key": "data:1:1", "name": "BELNR"},
+                      {"key": "data:1:2", "name": "Open Items"}],
+            "edges": [{"source": "data:1:1", "target": "ar", "label": "provides_data_for"}],
+            "extracted": {"1": {"entities": [{"label": "Open Items", "columns": ["BANKN", "BELNR", "DMBTR"]}]}}}
+    out = oc.compare(base, None, data)
+    names = [i["name"] for i in out["items"]]
+    assert "BANKN" not in names and "BELNR" not in names and "Open Items" in names and "Receivables" in names
+    assert out["relationships"] == []
+    ar = next(i for i in out["items"] if i["name"] == "Receivables")
+    text = ar["kg_temp_2"]["data_explanation"]
+    assert "Open Items" in text and "DMBTR" in text and "1200.50" in text and "bsid.csv" in text

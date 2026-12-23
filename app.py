@@ -76,6 +76,14 @@ def create_app() -> Flask:
     def api_auth_me():
         return auth_controller.me()
 
+    @app.route("/api/company-search", methods=["GET"])
+    def api_company_search():
+        return kg0_controller.search_companies()
+
+    @app.route("/api/company-baseline", methods=["GET"])
+    def api_company_baseline():
+        return kg0_controller.company_baseline()
+
     @app.route("/api/auth/company-profile", methods=["GET"])
     def api_company_profile_get():
         return kg0_controller.get_company_profile()
@@ -103,6 +111,10 @@ def create_app() -> Flask:
     @app.route("/api/workspace/base-template", methods=["PUT"])
     def api_workspace_base_template():
         return kg0_controller.save_base_template()
+
+    @app.route("/api/workspace/company-profile", methods=["GET"])
+    def api_workspace_company_profile():
+        return kg0_controller.workspace_company_profile()
 
     @app.route("/api/workspace/ontologies", methods=["GET"])
     def api_workspace_ontologies():
@@ -381,6 +393,10 @@ def create_app() -> Flask:
     @app.route("/api/published/<int:wf_id>/benchmarks", methods=["GET"])
     def api_published_benchmarks(wf_id):
         return analyst_controller.benchmarks(wf_id)
+
+    @app.route("/api/published/<int:wf_id>/kpis", methods=["GET"])
+    def api_published_kpis(wf_id):
+        return analyst_controller.kpis(wf_id)
 
     @app.route("/api/published/<int:wf_id>/chat", methods=["POST"])
     def api_published_chat(wf_id):
