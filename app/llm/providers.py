@@ -40,22 +40,52 @@ class OpenAIProvider(LLMProvider):
             base = base[: -len("/chat/completions")]
         self.url = base + "/chat/completions"
 
-    def complete(self, system, user, max_tokens=1200):
+    def _post(self, payload):
         headers = {"content-type": "application/json"}
         if self.key:
             headers["Authorization"] = f"Bearer {self.key}"
         try:
-            r = requests.post(self.url, timeout=self.timeout, headers=headers,
-                              json={"model": self.model, "max_tokens": max_tokens, "temperature": 0.2,
-                                    "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]})
+            r = requests.post(self.url, timeout=self.timeout, headers=headers, json=payload)
         except requests.RequestException as e:
             raise LLMError(f"LLM request failed: {e}")
         if r.status_code != 200:
             raise LLMError(f"LLM returned HTTP {r.status_code}.")
         try:
-            return r.json()["choices"][0]["message"]["content"] or ""
+            choice = r.json()["choices"][0]
+            return (choice["message"].get("content") or ""), choice.get("finish_reason")
         except (KeyError, IndexError, ValueError, TypeError):
             raise LLMError("Unexpected LLM response shape.")
+
+    def complete(self, system, user, max_tokens=1200, temperature=0.2, **extra):
+        payload = {
+            "model": self.model,
+            "max_tokens": max_tokens,
+            "temperature": 0.2 if temperature is None else temperature,
+            "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+            **extra,
+        }
+        content, finish = self._post(payload)
+        if not content.strip() and finish == "length" and max_tokens < 16000:
+            content, finish = self._post({**payload, "max_tokens": 16000})
+        if not content.strip() and finish == "length":
+            raise LLMError("LLM response truncated before producing output (finish_reason=length).")
+        return content
+
+    def complete_json(self, system, user, max_tokens=1500, temperature=None):
+        from .base import parse_json_object
+        sys_prompt = system + "\n\nRespond with a single JSON object and nothing else."
+        if "openrouter.ai" in self.url:
+            try:
+                raw = self.complete(
+                    sys_prompt, user, max_tokens=max(max_tokens, 8000), temperature=temperature,
+                    response_format={"type": "json_object"}, reasoning={"effort": "low"},
+                )
+                return parse_json_object(raw)
+            except LLMError as e:
+                if "HTTP 400" not in str(e):
+                    raise
+        raw = self.complete(sys_prompt, user, max_tokens=max_tokens, temperature=temperature)
+        return parse_json_object(raw)
 
 
 class OllamaProvider(LLMProvider):

@@ -52,3 +52,32 @@ def test_build_provider_per_mode(monkeypatch):
     cfg = Config.from_env()
     assert isinstance(build_provider(cfg), OpenAIProvider)
     assert "sk-or-v1-abcdef123456" not in describe_llm(cfg)
+
+
+def test_openai_provider_retries_empty_length_and_uses_json_mode_on_openrouter(monkeypatch):
+    calls = []
+
+    class R:
+        def __init__(self, payload):
+            self._payload = payload
+            self.status_code = 200
+
+        def json(self):
+            return self._payload
+
+    def fake_post(url, **kw):
+        calls.append(kw["json"])
+        if len(calls) == 1:
+            return R({"choices": [{"finish_reason": "length", "message": {"content": "", "reasoning": "thinking..."}}]})
+        return R({"choices": [{"finish_reason": "stop", "message": {"content": '{"ok": true}'}}]})
+
+    monkeypatch.setattr("app.llm.providers.requests.post", fake_post)
+    p = OpenAIProvider("sk-x", "mistralai/mistral-large-4-0", 5, "https://openrouter.ai/api/v1")
+    out = p.complete_json("sys", "usr", max_tokens=2500, temperature=0)
+    assert out == {"ok": True}
+    assert len(calls) == 2
+    assert calls[0]["response_format"] == {"type": "json_object"}
+    assert calls[0]["reasoning"] == {"effort": "low"}
+    assert calls[0]["temperature"] == 0
+    assert calls[0]["max_tokens"] == 8000
+    assert calls[1]["max_tokens"] == 16000
