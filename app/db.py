@@ -153,6 +153,9 @@ def connect(cfg, database=True):
                 host=cfg.DB_HOST, port=cfg.DB_PORT, user=cfg.DB_USER, password=cfg.DB_PASSWORD,
                 database=cfg.DB_NAME if database else None, charset="utf8mb4", cursorclass=DictCursor, autocommit=True,
                 connect_timeout=10, read_timeout=120, write_timeout=120,
+                # `SELECT * ... ORDER BY` over rows with big JSON/LONGTEXT columns (graphs, file previews) overflows the server's
+                # small default sort buffer (error 1038). A per-connection buffer fixes it without touching server config.
+                init_command=f"SET SESSION sort_buffer_size={int(getattr(cfg, 'DB_SORT_BUFFER_BYTES', 8 * 1024 * 1024))}",
             )
         except pymysql.err.OperationalError as e:
             last_exc = e
