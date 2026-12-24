@@ -9,6 +9,7 @@ from dotenv import load_dotenv
 
 from app import create_base_app
 from controller import (
+    admin_controller,
     analyst_controller,
     auth_controller,
     chat_controller,
@@ -75,6 +76,93 @@ def create_app() -> Flask:
     @app.route("/api/auth/me", methods=["GET"])
     def api_auth_me():
         return auth_controller.me()
+
+    # ============================================================
+    # Admin Panel (admin role only; enforced in the controller)
+    # ============================================================
+    @app.route("/api/admin/overview", methods=["GET"])
+    def api_admin_overview():
+        return admin_controller.overview()
+
+    @app.route("/api/admin/users", methods=["GET"])
+    def api_admin_users_list():
+        return admin_controller.users_list()
+
+    @app.route("/api/admin/users", methods=["POST"])
+    def api_admin_user_create():
+        return admin_controller.user_create()
+
+    @app.route("/api/admin/users/<int:uid>", methods=["GET"])
+    def api_admin_user_get(uid):
+        return admin_controller.user_get(uid)
+
+    @app.route("/api/admin/users/<int:uid>", methods=["PATCH"])
+    def api_admin_user_update(uid):
+        return admin_controller.user_update(uid)
+
+    @app.route("/api/admin/users/<int:uid>/delete-preview", methods=["GET"])
+    def api_admin_user_delete_preview(uid):
+        return admin_controller.user_delete_preview(uid)
+
+    @app.route("/api/admin/users/<int:uid>", methods=["DELETE"])
+    def api_admin_user_delete(uid):
+        return admin_controller.user_delete(uid)
+
+    @app.route("/api/admin/companies", methods=["GET"])
+    def api_admin_companies_list():
+        return admin_controller.companies_list()
+
+    @app.route("/api/admin/workspaces", methods=["GET"])
+    def api_admin_workspaces_list():
+        return admin_controller.workspaces_list()
+
+    @app.route("/api/admin/workspaces/<int:wid>", methods=["GET"])
+    def api_admin_workspace_get(wid):
+        return admin_controller.workspace_get(wid)
+
+    @app.route("/api/admin/workspaces/<int:wid>", methods=["PATCH"])
+    def api_admin_workspace_update(wid):
+        return admin_controller.workspace_update(wid)
+
+    @app.route("/api/admin/workspaces/<int:wid>", methods=["DELETE"])
+    def api_admin_workspace_delete(wid):
+        return admin_controller.workspace_delete(wid)
+
+    @app.route("/api/admin/workspaces/<int:wid>/permanent", methods=["DELETE"])
+    def api_admin_workspace_purge(wid):
+        return admin_controller.workspace_purge(wid)
+
+    @app.route("/api/admin/published-models", methods=["GET"])
+    def api_admin_published_list():
+        return admin_controller.published_list()
+
+    @app.route("/api/admin/published-models/<int:wid>", methods=["GET"])
+    def api_admin_published_get(wid):
+        return admin_controller.published_get(wid)
+
+    @app.route("/api/admin/assignments", methods=["GET"])
+    def api_admin_assignments_list():
+        return admin_controller.assignments_list()
+
+    @app.route("/api/admin/assignments", methods=["POST"])
+    def api_admin_assignments_create():
+        return admin_controller.assignments_create()
+
+    @app.route("/api/admin/assignments/<int:aid>", methods=["DELETE"])
+    def api_admin_assignment_revoke(aid):
+        return admin_controller.assignment_revoke(aid)
+
+    @app.route("/api/admin/audit-logs", methods=["GET"])
+    def api_admin_audit_list():
+        return admin_controller.audit_list()
+
+    @app.route("/api/admin/settings", methods=["GET"])
+    def api_admin_settings_get():
+        return admin_controller.settings_get()
+
+    @app.route("/api/admin/settings", methods=["PATCH"])
+    def api_admin_settings_update():
+        return admin_controller.settings_update()
 
     @app.route("/api/company-search", methods=["GET"])
     def api_company_search():

@@ -57,6 +57,8 @@ class AuthService:
         # same message for unknown email / wrong password (no account enumeration)
         if not u or not verify_password(u["password_hash"], password or ""):
             raise AuthError("Incorrect email or password.")
+        if (u.get("status") or "active") != "active":
+            raise AuthError("This account is deactivated. Contact an administrator.")
         self.users.touch_login(u["id"])
         role = u.get("role") or "data_architect"
         token, exp = issue_token(u["id"], role=role)

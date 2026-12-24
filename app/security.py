@@ -57,16 +57,30 @@ def auth_required(fn):
             raise AuthError("This session was signed out.")
         uid = int(claims["sub"])
         try:
-            u = db.one("SELECT role FROM users WHERE id=%s", (uid,))
+            u = db.one("SELECT role, status FROM users WHERE id=%s", (uid,))
         except Exception:
             base = db.one("SELECT id FROM users WHERE id=%s", (uid,))
             u = {"role": claims.get("role") or "data_architect"} if base else None
         if not u:
             raise AuthError("Account no longer exists.")
+        if (u.get("status") or "active") != "active":
+            raise AuthError("This account is deactivated. Contact an administrator.")
         g.user_id = uid
         g.user_role = u.get("role") or claims.get("role") or "data_architect"
         g.token_claims = claims
         shared_workspace.apply(db)  # published workspaces of other users: read-only, served as their owner
+        return fn(*a, **kw)
+
+    return wrapper
+
+
+def admin_required(fn):
+    """Admin-only route. Enforced on the server; the UI hiding a menu is never the control. Must run after @auth_required."""
+
+    @wraps(fn)
+    def wrapper(*a, **kw):
+        if getattr(g, "user_role", None) != "admin":
+            raise ForbiddenError("Administrator access is required.")
         return fn(*a, **kw)
 
     return wrapper

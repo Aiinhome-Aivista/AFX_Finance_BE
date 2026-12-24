@@ -4,6 +4,17 @@ from types import SimpleNamespace
 from controller import _helpers as h
 
 
+import pytest
+
+
+@pytest.fixture(autouse=True)
+def _fresh_lifecycle():
+    from app import lifecycle
+    lifecycle.reset()
+    yield
+    lifecycle.reset()
+
+
 class DB:
     def __init__(self, row):
         self.row, self.sql = row, []
@@ -14,15 +25,20 @@ class DB:
 
 
 def test_finalized_workflow_is_published_without_a_query():
+    from app import lifecycle
+    import time
+    lifecycle._state.update(ready=False, checked=time.time())  # admin lifecycle columns not installed: the check costs no query
     db = DB(None)
     assert h.workflow_is_published(db, {"id": 1, "finalized_version_number": 2}) is True
     assert db.sql == []
+    lifecycle.reset()
 
 
 def test_custom_published_workspace_is_shared():
     db = DB({"id": 9})
     assert h.workflow_is_published(db, {"id": 1, "finalized_version_number": None}) is True
-    assert "PUBLISHED" in db.sql[0] and "workflow_id" in db.sql[0]
+    main = [q for q in db.sql if "PUBLISHED" in q][0]
+    assert "workflow_id" in main
 
 
 def test_draft_is_not_shared_and_missing_table_is_safe():

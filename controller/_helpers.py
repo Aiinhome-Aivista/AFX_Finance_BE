@@ -1,5 +1,6 @@
 from flask import current_app, g, request
 
+from app import lifecycle
 from app.db import get_db
 from app.errors import ForbiddenError, NotFoundError, ValidationError
 from app.repositories.audit import AuditRepository
@@ -49,6 +50,7 @@ def audit(action, entity_type=None, entity_id=None, detail=None):
         entity_id,
         detail,
         request.remote_addr,
+        actor_role=getattr(g, "user_role", None),
     )
 
 
@@ -57,11 +59,11 @@ def workflow_is_published(db, wf):
     Drafts (neither) stay private to the creator."""
     if not wf:
         return False
-    if wf.get("finalized_version_number"):
+    if wf.get("finalized_version_number") and not lifecycle.workflow_blocked(db, wf["id"]):
         return True
     try:
         row = db.one("SELECT id FROM custom_finance_models WHERE workflow_id=%s "
-                     "AND (status='PUBLISHED' OR published_at IS NOT NULL) LIMIT 1", (wf["id"],))
+                     "AND (status='PUBLISHED' OR published_at IS NOT NULL)" + lifecycle.visible_sql(db) + " LIMIT 1", (wf["id"],))
     except Exception:  # table absent in this deployment
         return False
     return bool(row)
@@ -113,7 +115,7 @@ def resolve_workspace_wf(db, user_id, domain, create_if_missing=False):
         if not create_if_missing:  # read/explore only: a PUBLISHED workspace is shared, whoever created it
             pub = db.one(
                 f"SELECT workflow_id FROM custom_finance_models WHERE (status='PUBLISHED' OR published_at IS NOT NULL) "
-                f"AND name IN ({placeholders}) AND workflow_id IS NOT NULL LIMIT 1", tuple(variants))
+                f"AND name IN ({placeholders}) AND workflow_id IS NOT NULL" + lifecycle.visible_sql(db) + " LIMIT 1", tuple(variants))
             if pub:
                 wf = repo.get_by_id(pub["workflow_id"])
                 if wf and int(wf["domain_id"]) == int(domain["id"]):

@@ -5,7 +5,9 @@ from flask import current_app, g, jsonify, request
 
 log = logging.getLogger(__name__)
 
+from app import lifecycle
 from app.db import get_db
+from app.services.admin_service import setting_enabled
 from app.security import auth_optional, auth_required, role_required
 from app.repositories.workflows import WorkflowRepository
 from app.services.reference_service import ReferenceService
@@ -221,9 +223,13 @@ def list_custom_models():
         "SELECT c.id, c.user_id, c.workflow_id, c.name, c.slug, c.domain_name, c.status, c.nodes_json, c.edges_json, "
         "c.published_at, c.created_at, c.updated_at, u.display_name AS created_by_name "
         "FROM custom_finance_models c LEFT JOIN users u ON u.id = c.user_id "
-        "WHERE c.status = 'PUBLISHED' OR c.published_at IS NOT NULL "
+        "WHERE (c.status = 'PUBLISHED' OR c.published_at IS NOT NULL)" + lifecycle.visible_sql(db, "c") + " "
         "ORDER BY COALESCE(c.published_at, c.updated_at) DESC"
     )
+    if g.user_role == "data_analyst" and setting_enabled(db, "analyst_assignment_enforced"):
+        allowed = {r["workspace_id"] for r in db.query(
+            "SELECT workspace_id FROM model_assignments WHERE analyst_user_id=%s AND revoked_at IS NULL", (user_id,))}
+        pub_rows = [r for r in pub_rows if r["id"] in allowed]
 
     published = []
     published_names = set()
@@ -273,7 +279,7 @@ def list_custom_models():
 
     saved_rows = db.query(
         "SELECT id, user_id, workflow_id, name, slug, domain_name, status, nodes_json, edges_json, created_at, updated_at "
-        "FROM custom_finance_models WHERE user_id = %s AND status = 'SAVED' AND published_at IS NULL "
+        "FROM custom_finance_models WHERE user_id = %s AND status = 'SAVED' AND published_at IS NULL" + lifecycle.not_removed_sql(db) + " "
         "ORDER BY updated_at DESC",
         (user_id,)
     )
@@ -622,6 +628,13 @@ def publish_custom_model():
             "WHERE id=%s",
             (name, wf_id)
         )
+    except Exception:
+        pass
+
+    try:  # lifecycle columns exist only after admin_panel_schema.sql: a re-publish clears an admin unpublish
+        if lifecycle.ready(db):
+            db.execute("UPDATE custom_finance_models SET unpublished_at=NULL, unpublished_by=NULL, published_by=COALESCE(published_by, %s) "
+                       "WHERE workflow_id=%s", (user_id, wf_id))
     except Exception:
         pass
 

@@ -10,6 +10,7 @@ import urllib.parse
 
 from flask import g, request
 
+from . import lifecycle
 from .errors import ForbiddenError
 
 # GET endpoints that read one workspace's data
@@ -24,10 +25,10 @@ READ_ONLY_MESSAGE = "This workspace is published and read-only. Open your own wo
 
 
 def _published(db, wf):
-    if wf.get("finalized_version_number"):
+    if wf.get("finalized_version_number") and not lifecycle.workflow_blocked(db, wf["id"]):
         return True
-    row = db.one("SELECT id FROM custom_finance_models WHERE workflow_id=%s AND (status='PUBLISHED' OR published_at IS NOT NULL) LIMIT 1",
-                 (wf["id"],))
+    row = db.one("SELECT id FROM custom_finance_models WHERE workflow_id=%s AND (status='PUBLISHED' OR published_at IS NOT NULL)"
+                 + lifecycle.visible_sql(db) + " LIMIT 1", (wf["id"],))
     return bool(row)
 
 
@@ -56,7 +57,7 @@ def shared_owner(db, caller_id, wf_raw=None, model=None):
                 v = _variants(model)
                 ok = wf.get("name") in v or db.one(
                     f"SELECT id FROM custom_finance_models WHERE user_id=%s AND name IN ({', '.join(['%s'] * len(v))}) "
-                    "AND (status='PUBLISHED' OR published_at IS NOT NULL) LIMIT 1", tuple([wf["user_id"]] + v))
+                    "AND (status='PUBLISHED' OR published_at IS NOT NULL)" + lifecycle.visible_sql(db) + " LIMIT 1", tuple([wf["user_id"]] + v))
                 if not ok:
                     return None
             return int(wf["user_id"])
@@ -66,7 +67,7 @@ def shared_owner(db, caller_id, wf_raw=None, model=None):
             if db.one(f"SELECT id FROM custom_finance_models WHERE user_id=%s AND name IN ({ph}) LIMIT 1", tuple([caller_id] + v)):
                 return None
             row = db.one(f"SELECT user_id FROM custom_finance_models WHERE name IN ({ph}) "
-                         "AND (status='PUBLISHED' OR published_at IS NOT NULL) ORDER BY published_at DESC LIMIT 1", tuple(v))
+                         "AND (status='PUBLISHED' OR published_at IS NOT NULL)" + lifecycle.visible_sql(db) + " ORDER BY published_at DESC LIMIT 1", tuple(v))
             return int(row["user_id"]) if row else None
     except Exception:  # unreadable ids / table absent: behave as before (no sharing)
         return None

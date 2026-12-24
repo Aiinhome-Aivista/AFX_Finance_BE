@@ -13,9 +13,11 @@ import logging
 import re
 from pathlib import Path
 
+from .. import lifecycle
 from ..errors import ForbiddenError, NotFoundError
 from ..repositories.workflows import WorkflowRepository
 from . import dataset_profiler as prof
+from .admin_service import analyst_may_view
 
 log = logging.getLogger(__name__)
 PROFILER_VERSION = "1"
@@ -38,7 +40,7 @@ class AnalystDashboardService:
         try:
             row = self.db.one(
                 "SELECT id FROM custom_finance_models WHERE user_id=%s AND slug IN (%s, %s) "
-                "AND (status='PUBLISHED' OR published_at IS NOT NULL) LIMIT 1",
+                "AND (status='PUBLISHED' OR published_at IS NOT NULL)" + lifecycle.visible_sql(self.db) + " LIMIT 1",
                 (wf["user_id"], slug, slug.replace("-", "_")))
         except Exception:  # table absent in this deployment
             return False
@@ -53,10 +55,13 @@ class AnalystDashboardService:
         if not wf:
             raise NotFoundError("Published model not found.")
         domain = self.db.one("SELECT id, slug, code, name, description FROM domains WHERE id=%s", (wf["domain_id"],))
-        published = bool(wf.get("finalized_version_number")) or self._custom_published(wf, domain)
+        published = (bool(wf.get("finalized_version_number")) and not lifecycle.workflow_blocked(self.db, wf["id"])) \
+            or self._custom_published(wf, domain)
         if role == "data_analyst":
             if not published:
                 raise ForbiddenError("Data Analysts can only access published models.")
+            if not analyst_may_view(self.db, user_id, lifecycle.workspace_ids_for_workflow(self.db, wf["id"])):
+                raise ForbiddenError("This model is not assigned to you.")
         elif int(wf["user_id"]) != int(user_id) and not published:
             raise ForbiddenError("You do not have access to another user's draft workflow.")
         owner = self.db.one("SELECT display_name FROM users WHERE id=%s", (wf["user_id"],)) or {}
