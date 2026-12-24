@@ -121,6 +121,34 @@ ALTER TABLE audit_logs
 
 
 -- ---------------------------------------------------------------------------------------------------------------------
+-- 6b. LLM CONNECTIONS: one row per connection (new table: llm_connections), managed from Admin Panel > LLM Configuration.
+--     LLM settings are NO LONGER read from .env: the application loads the ACTIVE row at start-up and whenever one is saved/activated.
+--     api_key_enc holds the API key ENCRYPTED by the application (never plain text, never returned by the API).
+--     active_key is 1 for the active row and NULL otherwise, so UNIQUE(active_key) allows at most ONE active connection.
+--     After applying this section, add your connection(s) in the Admin Panel and activate one; with none active the app runs
+--     without an LLM (rule-based fallback).
+-- ---------------------------------------------------------------------------------------------------------------------
+CREATE TABLE llm_connections (
+  id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+  name VARCHAR(80) NOT NULL,
+  mode VARCHAR(16) NOT NULL DEFAULT 'local',
+  provider VARCHAR(32) NOT NULL,
+  model VARCHAR(200) NOT NULL DEFAULT '',
+  base_url VARCHAR(500) NOT NULL DEFAULT '',
+  api_key_enc TEXT NULL,
+  timeout_seconds INT UNSIGNED NOT NULL DEFAULT 180,
+  is_active TINYINT(1) NOT NULL DEFAULT 0,
+  active_key TINYINT AS (IF(is_active = 1, 1, NULL)) STORED,
+  created_by BIGINT UNSIGNED NULL,
+  updated_by BIGINT UNSIGNED NULL,
+  created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  UNIQUE KEY uq_llm_conn_name (name),
+  UNIQUE KEY uq_llm_conn_active (active_key)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
+
+-- ---------------------------------------------------------------------------------------------------------------------
 -- 7. FIRST ADMINISTRATOR: run by hand, once, for the account that should administer the platform.
 --    (Left commented so that running this whole file never promotes anyone by accident.)
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -146,7 +174,7 @@ ALTER TABLE audit_logs
 -- SHOW COLUMNS FROM users LIKE 'status';                       SHOW COLUMNS FROM users LIKE 'role';   -- enum has 'admin'
 -- SHOW COLUMNS FROM custom_finance_models LIKE 'archived_at';  SHOW TABLES LIKE 'model_assignments';
 -- SHOW TABLES LIKE 'workspace_architects';                     SELECT * FROM admin_settings;
--- SHOW COLUMNS FROM audit_logs LIKE 'actor_role';
+-- SHOW COLUMNS FROM audit_logs LIKE 'actor_role';          SHOW TABLES LIKE 'llm_connections';
 
 
 -- ---------------------------------------------------------------------------------------------------------------------
@@ -155,6 +183,7 @@ ALTER TABLE audit_logs
 -- ---------------------------------------------------------------------------------------------------------------------
 -- DROP TRIGGER IF EXISTS trg_audit_logs_bu;  DROP TRIGGER IF EXISTS trg_audit_logs_bd;
 -- ALTER TABLE audit_logs DROP KEY ix_audit_action, DROP KEY ix_audit_entity, DROP KEY ix_audit_created, DROP COLUMN status, DROP COLUMN actor_role;
+-- DROP TABLE IF EXISTS llm_connections;   -- deletes the saved LLM connections (the app then runs without an LLM)
 -- DROP TABLE IF EXISTS admin_settings;
 -- DROP TABLE IF EXISTS model_assignments;
 -- DROP TABLE IF EXISTS workspace_architects;

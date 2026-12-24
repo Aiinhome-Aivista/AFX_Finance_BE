@@ -112,6 +112,46 @@ def audit_list():
 
 
 @_guard
+def llm_list():
+    return jsonify(_svc().list_llm())
+
+
+@_guard
+def llm_create():
+    return jsonify(_svc().create_llm(json_body(), current_app._get_current_object())), 201
+
+
+@_guard
+def llm_update(item_id):
+    return jsonify(_svc().update_llm(item_id, json_body(), current_app._get_current_object()))
+
+
+@_guard
+def llm_delete(item_id):
+    return jsonify(_svc().delete_llm(item_id, current_app._get_current_object()))
+
+
+@_guard
+def llm_activate(item_id):
+    return jsonify(_svc().activate_llm(item_id, current_app._get_current_object()))
+
+
+@_guard
+def llm_toggle(item_id):
+    return jsonify(_svc().toggle_llm(item_id, json_body(), current_app._get_current_object()))
+
+
+@_guard
+def llm_deactivate():
+    return jsonify(_svc().deactivate_llm(current_app._get_current_object()))
+
+
+@_guard
+def llm_test():
+    return jsonify(_svc().test_llm(json_body()))
+
+
+@_guard
 def settings_get():
     return jsonify(_svc().get_settings())
 

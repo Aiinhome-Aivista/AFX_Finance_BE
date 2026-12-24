@@ -164,6 +164,38 @@ def create_app() -> Flask:
     def api_admin_settings_update():
         return admin_controller.settings_update()
 
+    @app.route("/api/admin/llm-connections", methods=["GET"])
+    def api_admin_llm_list():
+        return admin_controller.llm_list()
+
+    @app.route("/api/admin/llm-connections", methods=["POST"])
+    def api_admin_llm_create():
+        return admin_controller.llm_create()
+
+    @app.route("/api/admin/llm-connections/deactivate", methods=["POST"])
+    def api_admin_llm_deactivate():
+        return admin_controller.llm_deactivate()
+
+    @app.route("/api/admin/llm-connections/test", methods=["POST"])
+    def api_admin_llm_test():
+        return admin_controller.llm_test()
+
+    @app.route("/api/admin/llm-connections/<int:item_id>", methods=["PUT"])
+    def api_admin_llm_update(item_id):
+        return admin_controller.llm_update(item_id)
+
+    @app.route("/api/admin/llm-connections/<int:item_id>", methods=["DELETE"])
+    def api_admin_llm_delete(item_id):
+        return admin_controller.llm_delete(item_id)
+
+    @app.route("/api/admin/llm-connections/<int:item_id>/toggle", methods=["PATCH"])
+    def api_admin_llm_toggle(item_id):
+        return admin_controller.llm_toggle(item_id)
+
+    @app.route("/api/admin/llm-connections/<int:item_id>/activate", methods=["POST"])
+    def api_admin_llm_activate(item_id):
+        return admin_controller.llm_activate(item_id)
+
     @app.route("/api/company-search", methods=["GET"])
     def api_company_search():
         return kg0_controller.search_companies()
@@ -199,6 +231,10 @@ def create_app() -> Flask:
     @app.route("/api/workspace/base-template", methods=["PUT"])
     def api_workspace_base_template():
         return kg0_controller.save_base_template()
+
+    @app.route("/api/workspace/client-profiles", methods=["GET"])
+    def api_workspace_client_profiles():
+        return kg0_controller.client_profiles()
 
     @app.route("/api/workspace/company-profile", methods=["GET"])
     def api_workspace_company_profile():
@@ -489,6 +525,16 @@ def create_app() -> Flask:
     @app.route("/api/published/<int:wf_id>/chat", methods=["POST"])
     def api_published_chat(wf_id):
         return analyst_controller.chat(wf_id)
+
+    # A configuration saved in the Admin Panel overrides the .env LLM values (skipped in tests / when the DB is unreachable).
+    if not app.config["APP_CONFIG"].TESTING:
+        try:
+            from app.db import get_db
+            from app.services import llm_admin
+            with app.app_context():
+                llm_admin.load_at_startup(app, get_db())
+        except Exception:  # noqa: BLE001
+            pass
 
     return app
 

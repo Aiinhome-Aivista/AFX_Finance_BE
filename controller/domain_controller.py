@@ -85,6 +85,7 @@ def overview_graph():
         except Exception:
             pass
 
+    flows, cycles_status = _tailored(res.get("flows", []), request.args.get("model"))
     # Ensure graph_url is the very FIRST key in the response JSON
     response_data = {
         "graph_url": overview_url,
@@ -92,7 +93,8 @@ def overview_graph():
         "domains": res.get("domains", []),
         "nodes": res.get("nodes", []),
         "edges": res.get("edges", []),
-        "flows": res.get("flows", []),
+        "flows": flows,
+        "cycles_status": cycles_status,
         "progress": progress,
     }
     return jsonify(response_data)
@@ -162,7 +164,25 @@ def blocks(slug: str):
 
 @auth_required
 def domain_flows(slug: str):
-    return jsonify({"flows": ReferenceService(get_db()).flows(slug, user_id=g.user_id)})
+    flows = ReferenceService(get_db()).flows(slug, user_id=g.user_id)
+    flows, status = _tailored(flows, request.args.get("model"))
+    return jsonify({"flows": flows, "cycles_status": status})
+
+
+def _tailored(flows, model):
+    """Company wording for the cycle cards of the open workspace (?model=<name>); the defaults when there is nothing to adapt."""
+    name = str(model or "").strip()
+    if not name or not getattr(g, "user_id", None):
+        return flows, "none"
+    try:
+        from app.repositories.workspaces import WorkspaceRepository
+        from app.services import flow_tailor
+        ws = WorkspaceRepository(get_db()).by_name(g.user_id, name)
+        if not ws or not ws.get("kg_0"):
+            return flows, "none"
+        return flow_tailor.apply(current_app.config["APP_CONFIG"], current_app.extensions.get("llm"), ws["kg_0"], flows)
+    except Exception:  # noqa: BLE001
+        return flows, "none"
 
 
 @auth_required

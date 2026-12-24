@@ -4,7 +4,7 @@ from types import SimpleNamespace
 import pytest
 
 from app import lifecycle
-from app.errors import ConflictError, ForbiddenError, ValidationError
+from app.errors import ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.services import admin_service as A
 
 
@@ -283,3 +283,149 @@ def test_create_user_validates_hashes_and_audits():
     ins = [p for s, p in db.log if "INSERT INTO users" in s][0]
     assert ins[0] == "n@ex.com" and ins[3] != "abcdefg1" and ins[3].startswith("pbkdf2")
     assert any("admin.user.create" in str(p) and "abcdefg1" not in str(p) for s, p in db.log if "audit_logs" in s)
+
+
+# ----------------------------------------------------------------------------------------------- LLM configuration
+from app.services import llm_admin as L
+
+
+def _cfg(**kw):
+    base = dict(MODE="local", LLM_PROVIDER="ollama", LLM_MODEL="m1", LLM_BASE_URL="http://h:11434", LLM_API_KEY="", LLM_TIMEOUT_SECONDS=120,
+                SECRET_KEY="s3cret", UPLOAD_DIR="")
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_llm_key_is_encrypted_and_blank_key_keeps_existing():
+    tok = L.encrypt("s3cret", "sk-live-123456789")
+    assert "sk-live" not in tok and L.decrypt("s3cret", tok) == "sk-live-123456789" and L.decrypt("other", tok) == ""
+    cur = {"mode": "local", "provider": "openai", "model": "gpt", "base_url": "", "api_key": "sk-old", "timeout": 60}
+    assert L.validate({"model": "gpt2", "api_key": ""}, cur)["api_key"] == "sk-old"
+    assert L.validate({"api_key": L.mask("sk-old-abcdefghij")}, cur)["api_key"] == "sk-old"
+    assert L.validate({"api_key": "sk-new"}, cur)["api_key"] == "sk-new"
+
+
+def test_llm_validation_rules():
+    cur = {"mode": "local", "provider": "ollama", "model": "m", "base_url": "http://h", "api_key": "", "timeout": 60}
+    for bad in ({"provider": "bad/name!"}, {"provider": ""}, {"mode": "x"}, {"timeout": 1}, {"timeout": "abc"}, {"base_url": "ftp://x"}, {"model": ""},
+                {"provider": "openai"}, {"mode": "openrouter"}):
+        with pytest.raises(ValidationError):
+            L.validate(bad, cur)
+    assert L.validate({"provider": "none"}, cur)["provider"] == "none"
+
+
+class ConnDB(FakeDB):
+    """FakeDB with an in-memory llm_connections table."""
+
+    def __init__(self):
+        super().__init__()
+        self.rows, self.next = [], 1
+
+    def query(self, sql, params=()):
+        if "FROM llm_connections" in sql:
+            self.log.append((sql, params))
+            return [dict(r) for r in self.rows]
+        return super().query(sql, params)
+
+    def one(self, sql, params=()):
+        if "FROM llm_connections WHERE id" in sql:
+            self.log.append((sql, params))
+            return next((dict(r) for r in self.rows if r["id"] == params[0]), None)
+        return super().one(sql, params)
+
+    def insert(self, sql, params=()):
+        if "INSERT INTO llm_connections" in sql:
+            n, m, pr, mo, bu, enc, to, act = params[:8]
+            self.rows.append({"id": self.next, "name": n, "mode": m, "provider": pr, "model": mo, "base_url": bu, "api_key_enc": enc, "timeout_seconds": to, "is_active": act})
+            self.next += 1
+            self.log.append((sql, params))
+            return self.next - 1
+        return super().insert(sql, params)
+
+    def execute(self, sql, params=()):
+        if "UPDATE llm_connections SET is_active=0, updated_by" not in sql and "UPDATE llm_connections SET is_active=0" in sql:
+            keep = params[0] if params else None
+            for r in self.rows:
+                if r["id"] != keep:
+                    r["is_active"] = 0
+        elif "UPDATE llm_connections SET is_active=0, updated_by" in sql:
+            for r in self.rows:
+                if r["id"] == params[1]:
+                    r["is_active"] = 0
+        elif "UPDATE llm_connections SET is_active=1" in sql:
+            for r in self.rows:
+                if r["id"] == params[1]:
+                    r["is_active"] = 1
+        elif "UPDATE llm_connections SET name" in sql:
+            n, m, pr, mo, bu, enc, to, _actor, rid = params
+            for r in self.rows:
+                if r["id"] == rid:
+                    r.update(name=n, mode=m, provider=pr, model=mo, base_url=bu, api_key_enc=enc, timeout_seconds=to)
+        elif "DELETE FROM llm_connections" in sql:
+            self.rows = [r for r in self.rows if r["id"] != params[0]]
+        super().execute(sql, params)
+
+
+def _app(cfg):
+    from flask import Flask
+    app = Flask(__name__)
+    app.config["APP_CONFIG"] = cfg
+    app.extensions["llm"] = None
+    return app
+
+
+NEW = {"name": "OpenRouter A", "mode": "local", "provider": "openai_compatible", "model": "gemma", "base_url": "https://x/v1", "api_key": "sk-topsecret-123456", "timeout": 90}
+
+
+def test_llm_connections_crud_activate_delete():
+    cfg, db = _cfg(LLM_PROVIDER="none", LLM_MODEL=""), ConnDB()
+    app = _app(cfg)
+    s = A.AdminService(db, 1, cfg, "127.0.0.1")
+    assert s.list_llm()["items"] == []                      # nothing comes from .env any more
+    out = s.create_llm(NEW, app)                            # add (not active) -> separate record with its own id
+    assert [i["id"] for i in out["items"]] == [1] and cfg.LLM_MODEL == ""
+    out = s.create_llm({**NEW, "name": "Second", "activate": True}, app)
+    assert [i["id"] for i in out["items"]] == [1, 2] and out["items"][1]["active"] and not out["items"][0]["active"]
+    assert cfg.LLM_MODEL == "gemma" and app.extensions["llm"].model == "gemma"       # live, no restart
+    assert "sk-topsecret" not in str(out) and "sk-topsecret" not in str(db.rows)     # never returned, never stored in clear
+    with pytest.raises(ValidationError):                    # duplicate name
+        s.create_llm({**NEW}, app)
+    out = s.toggle_llm(1, {"is_active": True}, app)          # ON: the other one turns OFF
+    assert [i["active"] for i in out["items"]] == [True, False]
+    out = s.toggle_llm(1, {"is_active": False}, app)         # OFF: nothing active, app has no LLM
+    assert [i["active"] for i in out["items"]] == [False, False] and cfg.LLM_PROVIDER == "none"
+    with pytest.raises(ValidationError):
+        s.toggle_llm(1, {"is_active": "yes"}, app)
+    out = s.toggle_llm(1, {"is_active": True}, app)
+    s.update_llm(1, {"model": "gemma2", "api_key": ""}, app)   # edit active: live; blank key keeps the key
+    assert cfg.LLM_MODEL == "gemma2" and cfg.LLM_API_KEY == "sk-topsecret-123456"
+    out = s.delete_llm(1, app)                              # delete the active one: app falls back to no LLM
+    assert [i["id"] for i in out["items"]] == [2] and cfg.LLM_PROVIDER == "none" and app.extensions["llm"] is None
+    with pytest.raises(NotFoundError):
+        s.delete_llm(1, app)
+    assert "sk-topsecret" not in str([p for q, p in db.log if "audit_logs" in q])
+
+
+def test_llm_missing_table_gives_clear_message():
+    db = FakeDB()
+    db.query = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("no table"))
+    with pytest.raises(ConflictError, match="admin_panel_schema.sql"):
+        svc(db).list_llm()
+
+
+def test_llm_test_connection_never_raises_and_hides_key(monkeypatch):
+    conf = {"mode": "local", "provider": "openai_compatible", "model": "m", "base_url": "http://127.0.0.1:9/v1", "api_key": "sk-leakme-12345", "timeout": 5}
+    res = L.test(conf)
+    assert res["ok"] is False and "sk-leakme" not in res["error"]
+    assert L.test({**conf, "provider": "none"})["ok"] is False
+
+
+def test_any_provider_name_is_accepted_and_handled_dynamically():
+    from app.llm.providers import OpenAIProvider, build_provider
+    cur = {"mode": "local", "provider": "ollama", "model": "m", "base_url": "http://h", "api_key": "", "timeout": 60}
+    conf = L.validate({"provider": "  Groq  ", "base_url": "https://api.groq.com/openai/v1", "model": "llama", "api_key": "k"}, cur)
+    assert conf["provider"] == "groq"
+    p = build_provider(SimpleNamespace(LLM_PROVIDER="groq", LLM_MODEL="llama", LLM_BASE_URL=conf["base_url"], LLM_API_KEY="k", LLM_TIMEOUT_SECONDS=30))
+    assert isinstance(p, OpenAIProvider) and p.url.endswith("/chat/completions")
+    with pytest.raises(ValidationError):               # unknown provider still needs a base URL to be usable
+        L.validate({"provider": "acme", "base_url": ""}, cur)

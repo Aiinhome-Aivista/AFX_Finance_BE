@@ -43,7 +43,9 @@ class AnalystKpiService:
         cache = self._dir() / f"wf{int(wf['id'])}_{fp}_{today.isoformat()}.json"
         if not refresh and cache.exists():
             try:
-                return json.loads(cache.read_text(encoding="utf8"))
+                cached = json.loads(cache.read_text(encoding="utf8"))
+                if "value_facts" in cached or not cached.get("kpis"):  # older cache files lack the value facts: recompute once
+                    return cached
             except (OSError, ValueError):
                 pass
         tables = self.chat._tables(wf)
@@ -60,6 +62,8 @@ class AnalystKpiService:
                 ak.similarity_kpi(sim, vecs)
         index = self._start_index(wf, domain, fp, tables, kpis)
         out["kpis"] = kpis
+        plain = {n: df for n, (_s, df) in tables.items()}
+        out["value_facts"] = ak.value_facts(plain)
         out["tables"] = [{"name": n, "rows": s["rows"]} for n, (s, _) in tables.items()]
         out["vector_index"] = {"chunks": len(index.chunks) if index else 0, "ready": index is not None, "kind": "hashed TF-IDF, cosine similarity"}
         out["history"] = self._history(wf, today, kpis)

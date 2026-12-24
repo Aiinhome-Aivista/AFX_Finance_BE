@@ -26,6 +26,10 @@ SYN = {
     "gst": ("gststate", "gststatecode", "gstcode"),
     "zone": ("pzone", "zone"),
     "ipanno": ("j1ipanno", "ipanno"),
+    "gl": ("hkont", "saknr", "glaccount", "glaccountnumber", "generalledger", "accountnumber", "account"),
+    "qty": ("quantity", "orderqty", "orderquantity", "qty", "menge", "kwmeng"),
+    "unit_cost": ("unitcost", "standardcost", "costperunit", "costprice", "stprs", "cost"),
+    "order_date": ("orderdate", "salesorderdate", "budat", "postingdate", "invoicedate", "date"),
 }
 AGE_BUCKETS = ((0, 30, "0-30 days"), (31, 60, "31-60 days"), (61, 90, "61-90 days"), (91, 180, "91-180 days"), (181, 10**6, "Over 180 days"))
 TERM_BUCKETS = ((-10**6, 0, "Same day or earlier"), (1, 15, "1-15 days"), (16, 30, "16-30 days"), (31, 45, "31-45 days"),
@@ -241,6 +245,81 @@ def dealer_kpis(tables):
     k["similarity_scores"]["missing"] = ["Needs the vector index (built from the uploaded records)"]
     k["_master"] = (best_name, ident)
     return [v for key, v in k.items() if key != "_master"], k["_master"]
+
+
+def _span_days(dates):
+    """Days covered by a series of dates, both ends included (max - min + 1), or None when there are no usable dates."""
+    d = dates.dropna() if dates is not None else None
+    if d is None or not len(d):
+        return None
+    return int((d.max() - d.min()).days) + 1
+
+
+def value_facts(tables):
+    """Dataset-derived inputs for the value / working-capital KPIs (the assumptions are applied in the browser so they
+    recalculate instantly). Nothing here is invented: a figure the data cannot support is None with a reason.
+
+      invoiced        net billed amount (sum of DMBTR for BLART = 'RV'; credit notes net off, no HELD flag exists in this data)
+      window_days     W = last invoice date - first invoice date + 1
+      annual_revenue  invoiced x 365 / W
+      total_ar        the existing OAR figure (receivables)
+      annual_cogs     sum(quantity x unit cost) x 365 / W, only when a table really has quantity and unit-cost columns
+    """
+    facts = {"mapping": {}, "validation": [], "invoiced": None, "window_days": None, "period_from": None, "period_to": None, "annual_revenue": None, "total_ar": None,
+             "annual_cogs": None, "cogs_source": None, "ecl": None, "notes": []}
+    df, cols = receivable_rows(tables)
+    if df is None or df.empty:
+        facts["notes"].append("No amount / date columns found, so revenue and receivables cannot be derived.")
+        return facts
+    facts["mapping"] = {k: v for k, v in {"amount": cols.get("amount"), "document type": cols.get("doc_type"), "invoice date": cols.get("inv"),
+                                          "due date": cols.get("due"), "customer": cols.get("customer")}.items() if v}
+    for t in tables.values():  # GL account column (informational: shows which ledger field the amounts sit under)
+        g = find_col(t, "gl")
+        if g and find_col(t, "amount"):
+            facts["mapping"]["GL account"] = g
+            break
+    if cols.get("doc_type") is not None:
+        kinds = sorted(df["doc_type"].dropna().unique().tolist())[:12]
+        facts["validation"].append(f"Document types found: {', '.join(kinds)}")
+    else:
+        facts["validation"].append("No document-type column: every row is treated as a billing row.")
+    rv = df[df["doc_type"] == "RV"] if cols.get("doc_type") is not None else df
+    if not len(rv):
+        facts["notes"].append("No billing rows (BLART = 'RV') found.")
+        return facts
+    if cols.get("inv"):
+        ok = round(100 * float(rv["inv"].notna().mean()), 1)
+        facts["validation"].append(f"{ok}% of billing rows have a readable invoice date")
+        if ok < 90:
+            facts["notes"].append(f"Only {ok}% of billing rows have a readable invoice date; annualisation may be off.")
+    invoiced = float(rv["amount"].sum())
+    facts["invoiced"] = invoiced
+    facts["total_ar"] = invoiced
+    inv = rv["inv"].dropna() if cols.get("inv") else None
+    w = _span_days(inv)
+    if w:
+        facts.update(window_days=w, period_from=str(inv.min().date()), period_to=str(inv.max().date()))
+        facts["annual_revenue"] = invoiced * 365.0 / w
+        if w < 90:
+            facts["notes"].append(f"The data covers only {w} days, so annualising it is a rough estimate.")
+    else:
+        facts["notes"].append("No invoice dates, so revenue cannot be annualised.")
+    for tname, t in tables.items():
+        q, c = find_col(t, "qty"), find_col(t, "unit_cost")
+        if not (q and c):
+            continue
+        qty, cost = _numbers(t[q]), _numbers(t[c])
+        dcol = find_col(t, "order_date")
+        win = _span_days(_dates(t[dcol])) if dcol else None
+        win = win or w
+        total = float((qty * cost).dropna().sum())
+        if win and total:
+            facts["annual_cogs"] = total * 365.0 / win
+            facts["cogs_source"] = f"{tname}: {q} x {c}"
+            break
+    if facts["annual_cogs"] is None:
+        facts["notes"].append("No quantity x unit-cost columns in the data, so cost of goods sold is not derived; enter it (or inventory and payables) in the assumptions.")
+    return facts
 
 
 def compute(tables, today=None):

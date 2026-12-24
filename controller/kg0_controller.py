@@ -85,6 +85,50 @@ def workspace_company_profile():
 
 @auth_required
 @role_required("data_architect")
+def client_profiles():
+    """Companies for the profile dropdown, split by the profile type chosen when each workspace was created:
+    my_profile = workspaces made for the user's own organisation (company = the user's own Company Profile);
+    client_profiles = consultant workspaces (company = the client's profile). One entry per company, linked to its most recently updated
+    workspace. A section is empty when the user has no workspace of that type."""
+    from app import lifecycle
+    db = get_db()
+    rows = db.query(
+        "SELECT id, workflow_id, name, slug, org_type, client_company_profile, updated_at FROM custom_finance_models "
+        "WHERE user_id=%s" + lifecycle.not_removed_sql(db) + " ORDER BY updated_at DESC, id DESC", (g.user_id,))
+    try:
+        own = jload((db.one("SELECT company_profile FROM users WHERE id=%s", (g.user_id,)) or {}).get("company_profile"), None)
+    except Exception:  # noqa: BLE001 - company profile column not installed
+        own = None
+    own_name = str((own or {}).get("company_name") or "").strip()
+
+    def entry(r, company, nick):
+        return {"company_name": company, "nickname": nick or "", "workspace_id": r["id"], "workspace_name": r["name"], "workflow_id": r["workflow_id"],
+                "slug": r.get("slug") or "planning-budgeting-forecasting", "workspaces": 1}
+
+    mine, clients, seen = [], [], {"member": {}, "consultant": {}}
+    for r in rows:
+        if r.get("org_type") == "consultant":
+            kind, bucket = "consultant", clients
+            prof = jload(r.get("client_company_profile"), None) or {}
+            company, nick = str(prof.get("company_name") or "").strip(), prof.get("company_nickname")
+        else:
+            kind, bucket = "member", mine
+            company, nick = own_name, (own or {}).get("company_nickname")
+        if not company:
+            continue
+        key = company.lower()
+        if key in seen[kind]:
+            seen[kind][key]["workspaces"] += 1
+        else:
+            seen[kind][key] = entry(r, company, nick)
+            bucket.append(seen[kind][key])
+    mine.sort(key=lambda x: x["company_name"].lower())
+    clients.sort(key=lambda x: x["company_name"].lower())
+    return jsonify({"my_profile": mine, "client_profiles": clients})
+
+
+@auth_required
+@role_required("data_architect")
 def get_kg0():
     ws = _workspace(request.args.get("model"))
     profile = _profile_for(ws)
@@ -123,6 +167,11 @@ def generate_kg0():
             for ev in kg0_service.enrich(profile, base, llm):
                 if ev["type"] == "done":
                     saved = save(ev["graph"])
+                    try:  # start the company-specific wording of the Operational Cycles now, so the page finds it ready
+                        from app.services import flow_tailor
+                        flow_tailor.start(cfg, llm, ev["graph"], base.get("flows") or [])
+                    except Exception:  # noqa: BLE001
+                        pass
                     text = kg0_service.closing_message(ev["graph"], ev["found"])
                     if not saved:
                         text += " (I could not save it, so it will be lost when you leave this page.)"

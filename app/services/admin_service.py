@@ -7,6 +7,7 @@ Every mutation writes an audit record (actor, role, action, target, outcome) and
 import logging
 import re
 import shutil
+import uuid
 from pathlib import Path
 
 from ..db import jload
@@ -730,6 +731,103 @@ class AdminService:
                                 "ON DUPLICATE KEY UPDATE setting_value=VALUES(setting_value), updated_by=VALUES(updated_by)", (k, v, self.actor))
             self._audit("admin.settings.update", "settings", ",".join(changed), changed)
         return self.get_settings()
+
+    # ------------------------------------------------------------------------------------------------ LLM configuration
+    def list_llm(self):
+        from . import llm_admin
+        return llm_admin.listing(self.db, self.cfg)
+
+    @staticmethod
+    def _llm_fields(conf, name):
+        return {"name": name, "mode": conf["mode"], "provider": conf["provider"], "model": conf["model"], "base_url": conf["base_url"], "timeout_seconds": conf["timeout"]}
+
+    def create_llm(self, body, app):
+        from . import llm_admin as L
+        name = L.clean_name(self.db, body.get("name"))
+        conf = L.validate(body, L.BLANK)
+        enc = L.encrypt(self.cfg.SECRET_KEY, conf["api_key"]) if conf["api_key"] else None
+        activate = bool(body.get("activate"))
+        with self.db.transaction():
+            if activate:
+                self.db.execute("UPDATE llm_connections SET is_active=0 WHERE is_active=1")
+            cid = self.db.insert("INSERT INTO llm_connections(name, mode, provider, model, base_url, api_key_enc, timeout_seconds, is_active, created_by, updated_by) "
+                                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                                 (name, conf["mode"], conf["provider"], conf["model"], conf["base_url"], enc, conf["timeout"], 1 if activate else 0, self.actor, self.actor))
+            self._audit("admin.llm.create", "llm_connection", cid, {"name": name, "provider": conf["provider"], "model": conf["model"], "activated": activate})
+        if activate:
+            L.apply(app, conf)
+        return self.list_llm()
+
+    def update_llm(self, cid, body, app):
+        from . import llm_admin as L
+        r = L.get_row(self.db, cid)
+        cur = L.row_conf(self.cfg, r)
+        name = L.clean_name(self.db, body.get("name", r["name"]), own_id=r["id"])
+        conf = L.validate(body, cur)
+        changed = [k for k in ("mode", "provider", "model", "base_url", "timeout") if conf[k] != cur[k]] + (["name"] if name != r["name"] else [])
+        enc = L.encrypt(self.cfg.SECRET_KEY, conf["api_key"]) if conf["api_key"] else None
+        with self.db.transaction():
+            self.db.execute("UPDATE llm_connections SET name=%s, mode=%s, provider=%s, model=%s, base_url=%s, api_key_enc=%s, timeout_seconds=%s, updated_by=%s WHERE id=%s",
+                            (name, conf["mode"], conf["provider"], conf["model"], conf["base_url"], enc, conf["timeout"], self.actor, r["id"]))
+            self._audit("admin.llm.update", "llm_connection", r["id"], {"name": name, "changed": changed, "auth_updated": conf["api_key"] != cur["api_key"]})
+        if r["is_active"]:
+            L.apply(app, conf)  # editing the active connection is live immediately
+        return self.list_llm()
+
+    def delete_llm(self, cid, app):
+        from . import llm_admin as L
+        r = L.get_row(self.db, cid)
+        with self.db.transaction():
+            self.db.execute("DELETE FROM llm_connections WHERE id=%s", (r["id"],))
+            self._audit("admin.llm.delete", "llm_connection", r["id"], {"name": r["name"], "was_active": bool(r["is_active"])})
+        if r["is_active"]:
+            L.apply(app, L.NONE_CONF)  # nothing active any more: rule-based fallback, as when no LLM is configured
+        return self.list_llm()
+
+    def activate_llm(self, cid, app):
+        from . import llm_admin as L
+        r = L.get_row(self.db, cid)
+        with self.db.transaction():
+            self.db.execute("UPDATE llm_connections SET is_active=0 WHERE is_active=1 AND id<>%s", (r["id"],))
+            self.db.execute("UPDATE llm_connections SET is_active=1, updated_by=%s WHERE id=%s", (self.actor, r["id"]))
+            self._audit("admin.llm.activate", "llm_connection", r["id"], {"name": r["name"], "provider": r["provider"], "model": r["model"]})
+        L.apply(app, L.row_conf(self.cfg, r))
+        return self.list_llm()
+
+    def toggle_llm(self, cid, body, app):
+        """ON turns this connection on and every other one off; OFF turns just this one off (no LLM active)."""
+        if not isinstance(body.get("is_active"), bool):
+            raise ValidationError("is_active must be true or false.")
+        if body["is_active"]:
+            return self.activate_llm(cid, app)
+        from . import llm_admin as L
+        r = L.get_row(self.db, cid)
+        if not r["is_active"]:
+            return self.list_llm()
+        with self.db.transaction():
+            self.db.execute("UPDATE llm_connections SET is_active=0, updated_by=%s WHERE id=%s", (self.actor, r["id"]))
+            self._audit("admin.llm.deactivate", "llm_connection", r["id"], {"name": r["name"]})
+        L.apply(app, L.NONE_CONF)
+        return self.list_llm()
+
+    def deactivate_llm(self, app):
+        from . import llm_admin as L
+        with self.db.transaction():
+            self.db.execute("UPDATE llm_connections SET is_active=0 WHERE is_active=1")
+            self._audit("admin.llm.deactivate", "llm_connection", None, {})
+        L.apply(app, L.NONE_CONF)
+        return self.list_llm()
+
+    def test_llm(self, body):
+        """Test the values in the form (or a stored connection by id) without saving anything."""
+        from . import llm_admin as L
+        cid = body.get("id")
+        base = L.row_conf(self.cfg, L.get_row(self.db, cid)) if cid else L.BLANK
+        conf = L.validate(body, base)
+        res = L.test(conf)
+        self._audit("admin.llm.test", "llm_connection", cid or "new", {"provider": conf["provider"], "model": conf["model"], "ok": res["ok"]},
+                    status="success" if res["ok"] else "failed")
+        return res
 
     def schema_ready(self):
         try:

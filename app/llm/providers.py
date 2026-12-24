@@ -161,4 +161,10 @@ def build_provider(cfg):
         if cfg.LLM_BASE_URL and "/api/chat" in cfg.LLM_BASE_URL:
             return OllamaProvider(cfg.LLM_MODEL, cfg.LLM_TIMEOUT_SECONDS, cfg.LLM_BASE_URL)
         return OpenAIProvider(cfg.LLM_API_KEY, cfg.LLM_MODEL, cfg.LLM_TIMEOUT_SECONDS, cfg.LLM_BASE_URL) if cfg.LLM_BASE_URL else None
+    # Any other provider name typed in the Admin Panel (openrouter, groq, together, mistral, vllm, lmstudio, ...): almost all of them expose the
+    # OpenAI-compatible chat API, so it is handled dynamically from the connection's base URL, model and key.
+    if cfg.LLM_BASE_URL:
+        if "/api/chat" in cfg.LLM_BASE_URL:
+            return OllamaProvider(cfg.LLM_MODEL, cfg.LLM_TIMEOUT_SECONDS, cfg.LLM_BASE_URL)
+        return OpenAIProvider(cfg.LLM_API_KEY, cfg.LLM_MODEL, cfg.LLM_TIMEOUT_SECONDS, cfg.LLM_BASE_URL)
     return None
