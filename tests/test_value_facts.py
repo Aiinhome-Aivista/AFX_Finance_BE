@@ -55,3 +55,13 @@ def test_unreadable_dates_are_reported_not_hidden():
     t = pd.DataFrame({"BLART": ["RV"] * 4, "DMBTR": [1, 1, 1, 1], "BUDAT": ["20240101", "20240201", "junk", "junk"]})
     f = ak.value_facts({"t": t})
     assert any("50.0%" in v for v in f["validation"]) and any("readable invoice date" in n for n in f["notes"])
+
+
+def test_revenue_facts_use_deduplicated_customer_items_net_of_credit_memos():
+    from tests.test_ar_engine import items_tables
+    t = items_tables()
+    t["ledger_copy"] = t["open_items"].copy()  # duplicates must not inflate revenue
+    f = ak.value_facts(t)
+    # invoices 1000+500+3000+2000+800 = 7300 less the 100 credit memo, 2025-01-05 .. 2025-03-20 = 75 days
+    assert f["invoiced"] == 7200 and f["window_days"] == 75
+    assert abs(f["annual_revenue"] - 7200 * 365 / 75) < 1e-6

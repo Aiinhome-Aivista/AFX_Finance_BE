@@ -82,8 +82,9 @@ def fmt_num(v):
 
 
 def _kpi(key, name, group, formula, **kw):
-    out = {"key": key, "name": name, "group": group, "formula": formula, "value": None, "display": "Not available", "unit": "",
-           "status": "needs_data", "missing": [], "columns": [], "rows_used": 0, "detail": [], "note": ""}
+    out = {"key": key, "name": name, "group": group, "formula": formula, "value": None, "display": "Insufficient Data", "unit": "",
+           "status": "needs_data", "missing": [], "columns": [], "rows_used": 0, "detail": [], "note": "",
+           "sources": [], "period": "", "snapshot": "", "snapshot_note": "", "calc": []}
     out.update(kw)
     return out
 
@@ -255,6 +256,24 @@ def _span_days(dates):
     return int((d.max() - d.min()).days) + 1
 
 
+def _cogs(tables, facts, w):
+    for tname, t in tables.items():
+        q, c = find_col(t, "qty"), find_col(t, "unit_cost")
+        if not (q and c):
+            continue
+        qty, cost = _numbers(t[q]), _numbers(t[c])
+        dcol = find_col(t, "order_date")
+        win = _span_days(_dates(t[dcol])) if dcol else None
+        win = win or w
+        total = float((qty * cost).dropna().sum())
+        if win and total:
+            facts["annual_cogs"] = total * 365.0 / win
+            facts["cogs_source"] = f"{tname}: {q} x {c}"
+            break
+    if facts["annual_cogs"] is None:
+        facts["notes"].append("No quantity x unit-cost columns in the data, so cost of goods sold is not derived; enter it (or inventory and payables) in the assumptions.")
+
+
 def value_facts(tables):
     """Dataset-derived inputs for the value / working-capital KPIs (the assumptions are applied in the browser so they
     recalculate instantly). Nothing here is invented: a figure the data cannot support is None with a reason.
@@ -267,6 +286,18 @@ def value_facts(tables):
     """
     facts = {"mapping": {}, "validation": [], "invoiced": None, "window_days": None, "period_from": None, "period_to": None, "annual_revenue": None, "total_ar": None,
              "annual_cogs": None, "cogs_source": None, "ecl": None, "notes": []}
+    from . import analyst_ar_engine as eng
+    ss = eng.sales_summary(tables)
+    if ss:  # SAP-style customer items: net invoiced = invoices - credit memos, each item counted once
+        w = int((ss["last"] - ss["first"]).days) + 1
+        facts.update(invoiced=ss["invoiced"], window_days=w, period_from=str(ss["first"].date()), period_to=str(ss["last"].date()),
+                     annual_revenue=ss["invoiced"] * 365.0 / w if w else None)
+        facts["mapping"] = {"customer items": ", ".join(ss["sources"])}
+        facts["validation"].append("Each item counted once across open and cleared tables; invoices net of credit memos")
+        if w < 90:
+            facts["notes"].append(f"The data covers only {w} days, so annualising it is a rough estimate.")
+        _cogs(tables, facts, w)
+        return facts
     df, cols = receivable_rows(tables)
     if df is None or df.empty:
         facts["notes"].append("No amount / date columns found, so revenue and receivables cannot be derived.")
@@ -304,29 +335,27 @@ def value_facts(tables):
             facts["notes"].append(f"The data covers only {w} days, so annualising it is a rough estimate.")
     else:
         facts["notes"].append("No invoice dates, so revenue cannot be annualised.")
-    for tname, t in tables.items():
-        q, c = find_col(t, "qty"), find_col(t, "unit_cost")
-        if not (q and c):
-            continue
-        qty, cost = _numbers(t[q]), _numbers(t[c])
-        dcol = find_col(t, "order_date")
-        win = _span_days(_dates(t[dcol])) if dcol else None
-        win = win or w
-        total = float((qty * cost).dropna().sum())
-        if win and total:
-            facts["annual_cogs"] = total * 365.0 / win
-            facts["cogs_source"] = f"{tname}: {q} x {c}"
-            break
-    if facts["annual_cogs"] is None:
-        facts["notes"].append("No quantity x unit-cost columns in the data, so cost of goods sold is not derived; enter it (or inventory and payables) in the assumptions.")
+    _cogs(tables, facts, w)
     return facts
 
 
-def compute(tables, today=None):
-    """All KPIs in the workbook's order, as (list, dealer_master) where dealer_master is (table, id column) or None."""
+def compute(tables, today=None, as_of=None):
+    """All KPIs in the workbook's order, as (list, dealer_master) where dealer_master is (table, id column) or None.
+    SAP-style customer item data (open + cleared items) goes through analyst_ar_engine (reporting date = the dataset's own
+    unless `as_of` is given); any other data keeps the generic receivable calculation."""
+    from . import analyst_ar_engine as eng
     today = today or dt.date.today()
     plain = {name: df for name, (_s, df) in tables.items()}
     recv = receivable_kpis(plain, today)
+    try:
+        if eng.compute(plain, recv, as_of=as_of):
+            for x in recv:  # the generic note about missing columns no longer applies once the engine handled the data
+                if x["status"] == "needs_data" and not x["missing"]:
+                    x["missing"] = ["Required financial inputs are not in the uploaded data"]
+    except Exception:  # never let the new engine break the dashboard: fall back to the generic values
+        import logging
+        logging.getLogger(__name__).exception("AR engine failed; using the generic calculation")
+        recv = receivable_kpis(plain, today)
     out = dealer_kpis(plain)
     dealer, master = out if isinstance(out, tuple) else (out, None)
     kpis = recv + dealer

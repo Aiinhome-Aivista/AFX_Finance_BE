@@ -41,8 +41,16 @@ def benchmarks(wf_id: int):
 def kpis(wf_id: int):
     """Workbook KPIs computed from the model's uploaded data; recomputed once a day (or on refresh)."""
     from app.services.analyst_kpi_service import AnalystKpiService
+    import datetime as dt
+    from app.errors import ValidationError
     refresh = request.args.get("refresh", "").lower() in ("1", "true", "yes")
-    out = AnalystKpiService(get_db(), current_app.config["APP_CONFIG"], llm()).kpis(g.user_id, g.user_role, wf_id, refresh=refresh)
+    as_of = None
+    if request.args.get("as_of"):  # optional reporting date (history, or a future-date simulation)
+        try:
+            as_of = dt.date.fromisoformat(request.args["as_of"])
+        except ValueError:
+            raise ValidationError("as_of must be a date like 2026-10-31.")
+    out = AnalystKpiService(get_db(), current_app.config["APP_CONFIG"], llm()).kpis(g.user_id, g.user_role, wf_id, refresh=refresh, as_of=as_of)
     audit("analyst.kpis", "workflow", wf_id)
     return jsonify(out)
 

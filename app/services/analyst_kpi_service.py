@@ -37,14 +37,17 @@ class AnalystKpiService:
         files, _ = self.dash._files(wf)
         return wf, domain, self.dash._fingerprint(wf, files)
 
-    def kpis(self, user_id, role, workflow_id, refresh=False, today=None):
+    ENGINE = 2  # bump when the KPI definitions change so cached results are recomputed
+
+    def kpis(self, user_id, role, workflow_id, refresh=False, today=None, as_of=None):
         wf, domain, fp = self.context(user_id, role, workflow_id)
         today = today or dt.date.today()
-        cache = self._dir() / f"wf{int(wf['id'])}_{fp}_{today.isoformat()}.json"
+        suffix = f"_asof{as_of.isoformat()}" if as_of else ""
+        cache = self._dir() / f"wf{int(wf['id'])}_{fp}_{today.isoformat()}{suffix}.json"
         if not refresh and cache.exists():
             try:
                 cached = json.loads(cache.read_text(encoding="utf8"))
-                if "value_facts" in cached or not cached.get("kpis"):  # older cache files lack the value facts: recompute once
+                if cached.get("engine") == self.ENGINE or not cached.get("kpis"):  # older cache files lack the value facts: recompute once
                     return cached
             except (OSError, ValueError):
                 pass
@@ -54,7 +57,7 @@ class AnalystKpiService:
         if not tables:
             out["note"] = "No readable tabular data has been uploaded for this published model yet."
             return out
-        kpis, master = ak.compute(tables, today)
+        kpis, master = ak.compute(tables, today, as_of)
         sim = next(k for k in kpis if k["key"] == "similarity_scores")
         if master:
             vecs = self._dealer_vectors(tables, master)
@@ -64,11 +67,16 @@ class AnalystKpiService:
         out["kpis"] = kpis
         plain = {n: df for n, (_s, df) in tables.items()}
         out["value_facts"] = ak.value_facts(plain)
+        oar = next((k for k in kpis if k["key"] == "oar" and k["status"] != "needs_data" and k["value"] is not None), None)
+        if oar and oar.get("snapshot"):  # receivables for the working-capital KPI = the open-item OAR at the reporting date
+            out["value_facts"]["total_ar"] = oar["value"]
+        out["engine"] = self.ENGINE
+        out["as_of_requested"] = as_of.isoformat() if as_of else None
         out["tables"] = [{"name": n, "rows": s["rows"]} for n, (s, _) in tables.items()]
         out["vector_index"] = {"chunks": len(index.chunks) if index else 0, "ready": index is not None, "kind": "hashed TF-IDF, cosine similarity"}
-        out["history"] = self._history(wf, today, kpis)
+        out["history"] = self._history(wf, today, kpis) if not as_of else []
         try:
-            for old in self._dir().glob(f"wf{int(wf['id'])}_*.json"):
+            for old in self._dir().glob(f"wf{int(wf['id'])}_*.json") if not as_of else ():
                 if old != cache and not old.name.endswith("_history.json"):
                     old.unlink(missing_ok=True)
             cache.write_text(json.dumps(out, default=str), encoding="utf8")
